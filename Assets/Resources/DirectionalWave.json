@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "clips": [
+    {
+      "startMs": 0, "durationMs": 1000, "interpolation": "cosine",
+      "targets": { "VestBack": [], "VestFront": [1, 2] },
+      "keyframes": [{"time":0,"intensity":0},{"time":0.2,"intensity":59},{"time":1,"intensity":0}]
+    },
+    {
+      "startMs": 400, "durationMs": 1000, "interpolation": "cosine",
+      "targets": { "VestBack": [], "VestFront": [4, 7] },
+      "keyframes": [{"time":0,"intensity":0},{"time":0.2,"intensity":99},{"time":1,"intensity":0}]
+    },
+    {
+      "startMs": 850, "durationMs": 1000, "interpolation": "cosine",
+      "targets": { "VestBack": [], "VestFront": [8, 11] },
+      "keyframes": [{"time":0,"intensity":0},{"time":0.2,"intensity":64},{"time":1,"intensity":0}]
+    },
+    {
+      "startMs": 1400, "durationMs": 1000, "interpolation": "cosine",
+      "targets": { "VestBack": [], "VestFront": [12, 15] },
+      "keyframes": [{"time":0,"intensity":0},{"time":0.2,"intensity":100},{"time":1,"intensity":0}]
+    },
+    {
+      "startMs": 1950, "durationMs": 1000, "interpolation": "cosine",
+      "targets": { "VestBack": [], "VestFront": [17, 18] },
+      "keyframes": [{"time":0,"intensity":0},{"time":0.2,"intensity":54},{"time":1,"intensity":0}]
+    }
+  ]
+}

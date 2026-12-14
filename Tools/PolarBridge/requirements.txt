@@ -1,0 +1,16 @@
+altgraph==0.17.5
+bleak==0.22.3
+packaging==26.4
+pefile==2024.8.26
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pywin32-ctypes==0.2.3
+setuptools==84.2.1
+winrt-runtime==2.3.0
+winrt-Windows.Devices.Bluetooth==2.3.0
+winrt-Windows.Devices.Bluetooth.Advertisement==2.3.0
+winrt-Windows.Devices.Bluetooth.GenericAttributeProfile==2.3.0
+winrt-Windows.Devices.Enumeration==2.3.0
+winrt-Windows.Foundation==2.3.0
+winrt-Windows.Foundation.Collections==2.3.0
+winrt-Windows.Storage.Streams==2.3.0

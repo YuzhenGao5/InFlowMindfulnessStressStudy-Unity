@@ -1,0 +1,24 @@
+/Library/
+/Temp/
+/Logs/
+/obj/
+/UserSettings/
+/.utmp/
+/Builds/
+/Assets/StreamingAssets/PolarBridge/PolarVeritySense.txt
+/Assets/StreamingAssets/PolarBridge/PolarVeritySense.txt.meta
+/Assets/StreamingAssets/MainStudyVideos/*.mp4
+!/Assets/StreamingAssets/MainStudyVideos/simulation-lakeside.mp4
+
+# Local recordings, exports, and machine-specific settings
+*.csv
+*.csv.meta
+*.tsv
+*.xlsx
+*.zip
+*.log
+.env
+.env.*
+.vs/
+*.csproj
+*.sln
