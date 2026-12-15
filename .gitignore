@@ -22,3 +22,17 @@
 .vs/
 *.csproj
 *.sln
+
+# Participant checkpoints, study logs and private laboratory packages
+session-progress.json
+session-progress.json.tmp
+session-progress.json.meta
+visit.lock
+assignments.lock
+/MindfulnessStressStudy/
+/hardware/
+/simulation/
+**/protocols/arith-stress-within-*/hardware/
+**/protocols/arith-stress-within-*/simulation/
+PolarVeritySense.txt
+PolarVeritySense.txt.meta

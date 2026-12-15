@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'">
+<title>InFlow · 采集文件核对</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f6f5;color:#13353e;font:16px/1.7 "Microsoft YaHei",sans-serif}
+main{max-width:1140px;margin:5vh auto;padding:0 28px}header{display:flex;align-items:center;gap:12px;border-bottom:1px solid #bdd4d3;padding:14px 0;font-weight:bold;color:#0d645e}
+header span{margin-left:auto;font-size:13px;font-weight:400}svg{width:34px}h1{font-weight:650;font-size:32px;margin:28px 0 0}p{margin:5px 0 18px;color:#41606a}label{background:#086e60;color:white;display:inline-block;border-radius:8px;padding:10px 20px;cursor:pointer;font-weight:bold}label:hover{background:#055247}
+label:focus-within{outline:3px solid #5299c6}input{position:absolute;width:1px;height:1px;opacity:0}#summary{margin:28px 0 10px;font-size:18px;font-weight:bold}
+section{overflow-x:auto;border:1px solid #d2dfdf;border-radius:12px;background:white}
+table{width:100%;text-align:right;white-space:nowrap;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:16px 12px;border-bottom:1px solid #e0e9e9}td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}th{font-size:14px;color:#43636d;background:#e5f0f0}tr:last-child td{border:0}td:first-child{font-weight:bold}.issue{color:#9a4107;background:#fff3de;font-weight:bold}td.dim{color:#73868a}
+.notes{font-size:14px;margin:20px 0}code{overflow-wrap:anywhere;display:block;font:13px/1.6 Consolas,monospace;color:#32535b;user-select:all;margin-top:4px}
+#warning{color:#8b4209;font-weight:600;font-size:15px;margin-top:12px}.done{color:#077363}
+</style>
+<main>
+<header><svg viewBox="0 0 36 30" aria-hidden="true"><path d="M1 15H8L13 4 18 26 23 10 26 15H35" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>InFlow　实验机<span>离线读取 · 不上传 · 不写入</span></header>
+<h1>五步采集核对</h1>
+<p>每节回到步骤页约 3 秒后，选择一个参与者的 <b>P-编号</b> 文件夹。再次选择可刷新结果。</p>
+<label>选择参与者文件夹<input type="file" id="pick" webkitdirectory multiple></label>
+<div id="summary" aria-live="polite">等待读取本机文件</div>
+<section>
+<table><thead><tr><th>步骤</th><th>进度</th><th>EDA 点数</th><th>EmotiBit PPG</th><th>Polar PPG</th><th>运动轴</th><th>问卷</th><th>起振指令</th><th>需复核</th></tr></thead><tbody id="body"></tbody></table>
+</section>
+<div id="warning" role="status"></div>
+<p class="notes">统计静息或冥想阶段实际写入的样本，EmotiBit PPG 合计红光、绿光和红外三个通道。运动轴按收到的不同轴标签计。问卷统计 T0、T1、T2 的提交记录。起振指令按每轮有发送时间的提示编号去重。需复核一栏统计质量表中标记为 review 的记录数。</p>
+<p class="notes">橙色项目请核查原始文件。非零计数不能证明整段连续、信号质量合格或马达实际振动。Polar 为可选设备。首次使用建议将窗口移至研究人员的屏幕。</p>
+<p class="notes">在 Windows 文件资源管理器地址栏粘贴以下路径<code>%USERPROFILE%\AppData\LocalLow\InFlowResearch\InFlow Mindfulness Stress Study\MindfulnessStressStudy\protocols\arith-stress-within-v2\hardware\visits</code></p>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const states={completed:'已完成',ready:'待开始',locked:'待解锁',in_progress:'进行中'};
+function row(step,data){
+ const tr=el('body').insertRow(), finished=step.status==='completed', active=step.status==='in_progress';
+ function add(t,cls){const td=tr.insertCell(); td.textContent=t;td.className=cls||''}
+ add(step.step===1?'静息基线':'第 '+(step.step-1)+' 轮');add(states[step.status]||'未知',finished?'done':'dim');
+ if(!data){for(let i=0;i<7;i++) add((finished||active)?'待核查':'—',finished?'issue':'dim');return}
+ const {ea,pp,po,axes,survey,cues,flags}=data;
+ for(const n of [ea,pp,po])add(n.toLocaleString('en-US'),!n?'issue':'');
+ add(axes.size+'/6',axes.size<6?'issue':'');
+ if(step.step===1){add('—','dim');add('—','dim');add('—','dim');return}
+ add(survey+'/3',finished&&survey!==3?'issue':'');add(cues.size+'/26',finished&&cues.size!==26?'issue':'');add(flags,flags?'issue':'');
+}
+function clear(){el('body').replaceChildren();el('warning').textContent=''}
+function blank(){for(let i=1;i<=5;i++)row({step:i,status:'locked'})}
+blank();
+async function inspect(files){
+ const session=files.filter(f=>f.name==='session-progress.json');
+ if(session.length!==1)throw Error('请选择单个五步版 P-编号 文件夹，内含一份 session-progress.json。');
+ const st=JSON.parse((await session[0].text()).replace(/^\uFEFF/,''));
+ if(st.mode!=='hardware'||st.protocol!=='arith-stress-within-v2'||st.steps?.length!==5)throw Error('请使用心算五步版的 hardware 实机目录。');
+ const root=session[0].webkitRelativePath.slice(0,-session[0].name.length);
+ const lookup=new Map(files.filter(f=>f.webkitRelativePath===root+f.name).map(f=>[f.name,f]));
+ const cache=new Map();let missing=false;
+ async function rows(name,read){
+   const f=lookup.get(name);if(!f||!f.size)return false;
+   const text=(await f.text()).replace(/^\uFEFF/,'');const first=text.indexOf('\n');if(first<0)return false;
+   const h=text.substring(0,first).trim().split(','), idx=Object.fromEntries(h.map((key,index)=>[key,index]));
+   let ptr=first+1,count=0;
+   while(ptr<text.length){
+     let j=text.indexOf('\n',ptr);if(j<0)j=text.length;
+     const a=text.slice(ptr,j).trimEnd().split(',');ptr=j+1;
+     if(a.length!==h.length||a[idx.participant_code]!==st.participantCode)continue;
+     read(a,idx);count++;
+   }return count>0
+ }
+ for(const s of st.steps){
+   if(!s.attemptId||!['completed','in_progress'].includes(s.status)){row(s);if(s.status==='completed')missing=true;continue}
+   const stem=Math.max(1,s.visit)+'-'+s.attemptId;
+   const log=lookup.get('visit-'+stem+'.csv');
+   if(!log){row(s);missing=true;continue}
+   if(!cache.has(stem))cache.set(stem,await log.text());
+   const logText=cache.get(stem);
+   const segmentSet=new Set([...logText.matchAll(/"section_start","kind=(?:baseline|round);step=(\d+);resume=(?:False|True);segment=(\d+)"/gi)].filter(m=>Number(m[1])===s.step).map(m=>Number(m[2])));
+   if(!segmentSet.size){row(s);missing=true;continue}
+   const phase=s.step===1?'session_baseline':'meditation';
+   const data={ea:0,pp:0,po:0,axes:new Set(),survey:(logText.match(/^rating,.*?,"T[012]",/gm)||[]).length,cues:new Set(),flags:0};
+   for(const seg of segmentSet){
+     const suffix=stem+(seg>1?'-segment-'+seg:'')+'.csv';
+     await rows('physio-'+suffix,(a,h)=>{if(a[h.phase]!==phase)return;if(a[h.tag]==='EA')data.ea++;if(['PG','PI','PR'].includes(a[h.tag]))data.pp++});
+     await rows('polar-'+suffix,(a,h)=>{if(a[h.phase]===phase&&a[h.tag]==='PPG')data.po++});
+     await rows('motion-'+suffix,(a,h)=>{if(a[h.phase]===phase&&/^[AG][XYZ]$/.test(a[h.tag]))data.axes.add(a[h.tag])});
+     if(s.step!==1)await rows('cue-quality-'+suffix,(a,h)=>{if(a[h.first_send_utc])data.cues.add(a[h.cue_cycle]);if(a[h.quality]==='review')data.flags++});
+   }
+   row(s,data);
+ }
+ el('summary').textContent='P-'+st.participantCode+'  ·  已完成 '+st.steps.filter(s=>s.status==='completed').length+' / 5 步';
+ el('warning').textContent=[lookup.has('QA_ONLY.txt')?'这是测试数据。':'',missing?'部分步骤找不到对应日志或分段，请核对原文件。':'',el('body').querySelector('.issue')?'请复核橙色项目。':''].filter(Boolean).join(' ');
+}
+el('pick').onchange=async e=>{
+ const files=Array.from(e.target.files);if(!files.length)return;
+ e.target.value='';e.target.disabled=true;clear();el('summary').textContent='正在读取所选文件…';
+ try{await inspect(files)}catch(err){clear();blank();el('summary').textContent='无法核对';el('warning').textContent=err.message}finally{e.target.disabled=false}
+}
+</script></html>

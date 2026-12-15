@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.UI;
 
 namespace InFlow.RouteStudy
 {
@@ -24,6 +25,7 @@ namespace InFlow.RouteStudy
         private Transform tree;
         private Transform movingLight;
         private Transform endpointGlow;
+        private RectTransform practiceProgress, practiceFill;
         private Material leafMaterial, veinMaterial, lightMaterial, coreMaterial, rippleMaterial, sparkMaterial;
         private Shader surfaceShader, glowShader, spriteShader;
         private Texture2D haloTexture;
@@ -44,6 +46,7 @@ namespace InFlow.RouteStudy
             tree = Child(forest, "Tree of Life", new Vector3(0f, 0f, 16.85f));
             tree.localScale = new Vector3(1f, .87f, 1f);
             BuildTree();
+            BuildPracticeProgress();
             ResetFlow();
             forest.gameObject.SetActive(false);
         }
@@ -51,8 +54,63 @@ namespace InFlow.RouteStudy
         internal void SetVisible(bool visible)
         {
             if (forest == null) return;
-            if (!visible) ResetFlow();
+            if (!visible)
+            {
+                ResetFlow();
+                HidePracticeProgress();
+            }
             forest.gameObject.SetActive(visible);
+        }
+
+        // This is the whole practice clock, independent of individual cues and their direction.
+        internal void SetPracticeProgress(float normalized)
+        {
+            if (practiceProgress == null) return;
+            practiceFill.localScale = new Vector3(Mathf.Clamp01(normalized), 1f, 1f);
+            if (!practiceProgress.gameObject.activeSelf) practiceProgress.gameObject.SetActive(true);
+        }
+
+        internal void HidePracticeProgress()
+        {
+            if (practiceProgress != null) practiceProgress.gameObject.SetActive(false);
+        }
+
+        private void BuildPracticeProgress()
+        {
+            // Anchor in the clearing, just below the roots from the seated viewpoint.
+            var clock = new GameObject("Practice progress", typeof(RectTransform), typeof(Canvas));
+            clock.SetActive(false);
+            practiceProgress = (RectTransform)clock.transform;
+            practiceProgress.SetParent(forest, false);
+            practiceProgress.localPosition = new Vector3(0f, .36f, 5.3f);
+            practiceProgress.localScale = Vector3.one * .0025f;
+            practiceProgress.sizeDelta = new Vector2(640f, 8f);
+            var canvas = clock.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            canvas.worldCamera = Camera.main;
+
+            var track = clock.AddComponent<Image>();
+            track.raycastTarget = false;
+            track.color = new Color32(116, 127, 122, 155);
+            var fill = new GameObject("Elapsed practice", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            fill.raycastTarget = false;
+            fill.color = new Color32(231, 184, 104, 235);
+            practiceFill = fill.rectTransform;
+            practiceFill.SetParent(practiceProgress, false);
+            practiceFill.anchorMin = practiceFill.anchorMax = practiceFill.pivot = new Vector2(0f, .5f);
+            practiceFill.sizeDelta = practiceProgress.sizeDelta;
+            practiceFill.anchoredPosition = Vector2.zero;
+
+            var label = new GameObject("Practice label", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+            label.rectTransform.SetParent(practiceProgress, false);
+            label.rectTransform.sizeDelta = new Vector2(640f, 100f);
+            label.rectTransform.anchoredPosition = new Vector2(0f, -68f);
+            label.font = Resources.Load<Font>("InFlow/CJK") ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.fontSize = 54;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.raycastTarget = false;
+            label.color = new Color32(187, 191, 175, 228);
+            label.text = "练习进度";
         }
 
         internal void ResetFlow() => UpdateFlow(0f, 0f);

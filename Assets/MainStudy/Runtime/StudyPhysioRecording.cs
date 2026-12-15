@@ -34,13 +34,6 @@ namespace InFlow.MainStudy
         internal int Segment { get; }
         internal StudyEmotiBitArchive Archive { get; }
 
-        internal StudyEmotiBitArchive OpenBreakArchive(DateTimeOffset utc)
-        {
-            string suffix = System.IO.Path.GetFileName(Path)["physio-".Length..];
-            return new StudyEmotiBitArchive(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path),
-                "emotibit-rest-" + suffix), identity, Segment, utc);
-        }
-
         internal StudyPhysioRecording(string unityVisitPath, string participantCode, int visitNumber, MainStudyVisit plan)
         {
             if (plan == null) throw new ArgumentNullException(nameof(plan));

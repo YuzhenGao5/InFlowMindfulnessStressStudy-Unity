@@ -88,9 +88,124 @@ namespace InFlow.RouteStudy
             top += 175;
         }
 
+        // Only arithmetic uses this layout. The answer targets stay in the same places in both conditions.
+        internal sealed class ArithmeticView
+        {
+            private static readonly Color Green = new Color32(89, 239, 144, 255);
+            private static readonly Color Red = new Color32(255, 102, 108, 255);
+            private static readonly Color Amber = new Color32(255, 184, 80, 255);
+            private const float Inner = Width - 2 * Margin;
+            private readonly StudyPanel panel;
+            private readonly Text score, clock, message;
+            private readonly Image bar;
+            private readonly Image[] choices;
+            private readonly bool high;
+            private int lastTenth = -1;
+
+            internal ArithmeticView(StudyPanel panel, bool high, int number, string problem, string[] answers,
+                Action<int> choose, int correct, int wrong, int timeouts)
+            {
+                this.panel = panel;
+                this.high = high;
+                RectTransform host = panel.content;
+                if (high)
+                {
+                    panel.Label(host, $"第 {number} 题", Margin, 23, Inner, 49, 23, Muted, TextAnchor.MiddleRight);
+                    Rect("Live score", host, Margin, 104, Inner, 61, typeof(Image)).GetComponent<Image>().color = ButtonNormal;
+                    score = panel.Label(host, "", Margin, 104, Inner, 61, 25, Ink, TextAnchor.MiddleCenter);
+                    SetScore(correct, wrong, timeouts);
+                    clock = panel.Label(host, "", Margin, 177, Inner, 90, 56, Ink, TextAnchor.MiddleCenter);
+                    Rect("Time track", host, Margin, 279, Inner, 18, typeof(Image)).GetComponent<Image>().color = ButtonNormal;
+                    bar = Rect("Time remaining", host, Margin, 279, Inner, 18, typeof(Image)).GetComponent<Image>();
+                }
+                else
+                {
+                    panel.Label(host, "按自己的节奏作答", Margin, 173, Inner, 64, 29, Ink, TextAnchor.MiddleCenter);
+                    panel.Label(host, "每题不限时，不要求完成题数", Margin, 234, Inner, 48, 22, Muted, TextAnchor.MiddleCenter);
+                }
+
+                panel.Label(host, problem, Margin, 322, Inner, 89, 42, Ink, TextAnchor.MiddleCenter);
+                choices = new Image[answers.Length];
+                const float gap = 10;
+                float width = (Inner - gap * (answers.Length - 1)) / answers.Length;
+                for (int i = 0; i < answers.Length; i++)
+                {
+                    int index = i;
+                    panel.AddButton(answers[i], Margin + i * (width + gap), 440, width, 76, 32,
+                        () => choose(index), false, true);
+                    choices[i] = panel.hotspots[^1].Background;
+                }
+                message = panel.Label(host, "", Margin, 535, Inner, 75, 32, Ink, TextAnchor.MiddleCenter);
+                panel.top = 611;
+            }
+
+            private void SetScore(int correct, int wrong, int timeouts)
+            {
+                score.text = $"答对 {correct}　　答错 {wrong}　　超时 {timeouts}";
+            }
+
+            internal void Tick(double remaining, double limit)
+            {
+                if (!high) return;
+                int tenth = Math.Max(0, (int)Math.Ceiling(remaining * 10));
+                if (tenth != lastTenth)
+                {
+                    lastTenth = tenth;
+                    clock.text = FormattableString.Invariant($"剩余 {tenth / 10d:0.0} 秒");
+                    bar.color = clock.color = tenth <= 20 ? Red : tenth <= 40 ? Amber : new Color32(121, 211, 255, 255);
+                }
+                bar.rectTransform.sizeDelta = new Vector2(Inner * Mathf.Clamp01((float)(remaining / limit)), 18);
+            }
+
+            internal void Confirm(int? selection, bool correct, int hits, int misses, int timeouts)
+            {
+                // Lock input during the brief acknowledgement. Hover must not repaint the selected answer.
+                panel.hotspots.Clear();
+                foreach (Image choice in choices) choice.color = ButtonNormal;
+                if (!high)
+                {
+                    if (selection.HasValue) choices[selection.Value].color = new Color32(67, 93, 115, 255);
+                    message.color = Ink;
+                    message.text = "已提交";
+                    return;
+                }
+                SetScore(hits, misses, timeouts);
+                if (!selection.HasValue)
+                {
+                    clock.text = "时间到";
+                    bar.rectTransform.sizeDelta = new Vector2(0, 18);
+                    clock.color = message.color = Amber;
+                    message.text = "超时";
+                    return;
+                }
+                bar.color = clock.color = Muted;
+                choices[selection.Value].color = correct
+                    ? new Color32(12, 125, 63, 255) : new Color32(189, 41, 51, 255);
+                message.color = correct ? Green : Red;
+                message.text = correct ? "答对" : "答错";
+            }
+        }
+
         internal void Button(string label, Action choose, bool enabled = true)
         {
             AddButton(label, Margin, top, Width - 2 * Margin, 47, 23, choose, false, enabled);
+            top += 56;
+        }
+
+        internal void SectionRow(int number, string name, string duration, string action, bool done, Action choose)
+        {
+            const float w = Width - 2 * Margin;
+            bool active = choose != null;
+            Color bg = active ? ButtonSelected : new Color32(29, 45, 53, 255);
+            Color ink = active ? Ink : done ? Accent : Muted;
+            RectTransform row = Rect("Section " + number, content, Margin, top, w, 50, typeof(Image));
+            Image surface = row.GetComponent<Image>();
+            surface.color = bg;
+            Label(row, number.ToString("00"), 14, 0, 42, 50, 21, ink, TextAnchor.MiddleLeft);
+            Label(row, name, 68, 0, 125, 50, 23, ink, TextAnchor.MiddleLeft);
+            Label(row, duration, 195, 0, 187, 50, 19, active ? Ink : Muted, TextAnchor.MiddleLeft);
+            Label(row, action, w - 173, 0, 157, 50, 22, ink, TextAnchor.MiddleRight);
+            if (active) hotspots.Add(new Hotspot(surface, new Color32(34, 139, 120, 255), choose));
             top += 56;
         }
 

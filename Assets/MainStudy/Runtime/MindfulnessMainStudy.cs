@@ -14,7 +14,7 @@ namespace InFlow.MainStudy
     [DisallowMultipleComponent]
     public sealed partial class MindfulnessMainStudy : MonoBehaviour
     {
-        private enum Screen { Setup, Ready, Busy, Arithmetic, Survey, Break, Done, ReviewTask, ReviewMeditation }
+        private enum Screen { Setup, Ready, Busy, Arithmetic, Survey, ReviewTask, ReviewMeditation }
         private enum Moment { T0, T1, T2 }
 
         private static readonly Color Dark = new Color32(13, 23, 29, 255);
@@ -54,15 +54,13 @@ namespace InFlow.MainStudy
         private AudioSource narration;
         private AudioClip openingVoice, returnVoice, endingVoice;
         private Material pointerMaterial;
-        private StudyControllerRay leftPointer, rightPointer;
+        private StudyControllerRay leftPointer, rightPointer, answerPointer;
         private StudyWaveData waveData;
         private MainStudyVisit plan;
         private MainStudyLog log;
         private StudyVest vest;
         private StudyEmotiBit emotiBit;
         private readonly StudyEmotiBitTiming emotiTiming = new StudyEmotiBitTiming();
-        private StudyEmotiBitArchive breakArchive;
-        private DateTimeOffset breakStarted;
         private StudyPhysioRecording physio;
         private StudyPhysioTimeline physioTimeline;
         [SerializeField] private bool collectBrainLifeEeg = false;
@@ -148,6 +146,7 @@ namespace InFlow.MainStudy
 
         private void Update()
         {
+            expectHeadset |= XRSettings.isDeviceActive;
             try
             {
                 PollVestStandby();
@@ -187,7 +186,11 @@ namespace InFlow.MainStudy
             {
                 StudyPanel.Hit right = Aim(rightPointer, out bool rightSelect);
                 StudyPanel.Hit left = Aim(leftPointer, out bool leftSelect);
-                panel.Point(right, rightSelect, left, leftSelect);
+                // Match StudyPanel.Point's priority when both triggers fire in one frame.
+                answerPointer = rightSelect && right.Choose != null ? rightPointer :
+                    leftSelect && left.Choose != null ? leftPointer : null;
+                try { panel.Point(right, rightSelect, left, leftSelect); }
+                finally { answerPointer = null; }
             }
             else
             {
@@ -207,6 +210,11 @@ namespace InFlow.MainStudy
             return hit;
         }
 
+        private MainStudySchedule participantSchedule;
+        private MainStudyAssignment enrollment;
+        private MainStudySession session;
+        private bool expectHeadset;
+
         private void SelectVisit(bool simulate, bool fast = false)
         {
             try
@@ -215,32 +223,84 @@ namespace InFlow.MainStudy
                 fastRehearsal = simulate && fast;
                 if (simulate && participantCode.Length < 3)
                     participantCode = DateTime.UtcNow.Ticks.ToString()[^8..];
-                var schedule = MainStudySchedule.Open(simulate);
-                MainStudyAssignment assignment = schedule.GetOrEnroll(participantCode);
-                int next = schedule.NextVisit(assignment);
-                if (next == 0)
-                {
-                    status = $"该编号已完成全部 {MainStudySchedule.VisitCount} 轮实验。";
-                    Draw();
-                    return;
-                }
-                log = MainStudyLog.Begin(schedule, assignment, next, Profile);
-                plan = assignment.Visit(next);
-                visitCancellation = new CancellationTokenSource();
+                participantSchedule = MainStudySchedule.Open(simulate);
+                enrollment = participantSchedule.GetOrEnroll(participantCode);
                 status = null;
-                screen = Screen.Ready;
+                LoadSections();
             }
             catch (Exception error)
             {
                 status = error.Message;
+                screen = Screen.Setup;
             }
             Draw();
         }
 
-        private void ContinueAfterBreak()
+        private void LoadSections()
         {
-            SelectVisit(simulation, fastRehearsal);
-            if (screen == Screen.Ready) BeginVisit();
+            session = MainStudyLog.Inspect(participantSchedule, enrollment, Profile);
+            // If the process stopped between committing T2 and closing the visit, finish the
+            // bookkeeping without a new recording or another question for the participant.
+            if (session.checkpoint?.Step == StudyStep.Complete)
+            {
+                using (var completed = MainStudyLog.Begin(participantSchedule, enrollment, session.NextVisit, Profile, session))
+                {
+                    if (completed.Progress?.Step != StudyStep.Complete)
+                        throw new InvalidDataException("请重新打开该编号以核对进度。");
+                    completed.Event("visit_finalized_from_checkpoint", "T2_already_saved");
+                    completed.Complete();
+                }
+                session = MainStudyLog.Inspect(participantSchedule, enrollment, Profile);
+            }
+            screen = Screen.Ready;
+        }
+
+        private void ShowSections(string message = null)
+        {
+            status = message;
+            try { LoadSections(); }
+            catch (Exception ex) { screen = Screen.Setup; status = ex.Message; }
+            Draw();
+        }
+
+        private void ChangeParticipant()
+        {
+            session = null;
+            participantSchedule = null;
+            enrollment = null;
+            participantCode = "";
+            simulation = fastRehearsal = false;
+            OpenReview(Screen.Setup);
+        }
+
+        private void DrawSections()
+        {
+            int next = session.nextStep;
+            int done = next == 0 ? session.steps.Length : next - 1;
+            panel.Text(next == 0 ? "全部完成" : $"已完成 {done} / 5 步　·　当前未记录生理数据", 43);
+            foreach (var entry in session.steps)
+            {
+                bool active = entry.step == next;
+                bool finished = entry.status == "completed";
+                bool baseline = entry.step == 1;
+                string label = baseline ? "基线" : $"第 {entry.visit} 轮";
+                string detail = baseline ? (fastRehearsal ? "静息 5 秒" : "静息 3 分钟") :
+                    (fastRehearsal ? "心算 6 秒 · 冥想 9 秒" : "心算 2 分 · 冥想 5 分");
+                string action = finished ? "已完成" : !active ? "待解锁" : (session.Resuming ? "继续" : "开始") + label;
+                panel.SectionRow(entry.step, baseline ? "静息基线" : label, detail, action, finished, active ? BeginVisit : null);
+            }
+            string info = next == 0 ? "五个步骤均已保存。感谢参与，可以摘下头显。" :
+                session.Resuming ? "进度已保存。请戴好设备，点击高亮行从断点继续。" :
+                next == 1 ? "戴好设备后点击高亮行。静息结束会回到这里。" :
+                "可摘下头显休息。准备好后戴好设备，点击高亮行。";
+            panel.Text(status ?? info, 68);
+            if (!simulation && next != 0)
+            {
+                displayedDeviceStatus = DeviceStatus;
+                deviceStatusText = panel.Text(displayedDeviceStatus, DeviceStatusHeight);
+                deviceStatusText.fontSize = 20;
+            }
+            panel.Button("更换编号", ChangeParticipant);
         }
 
         private void UpdatePhysiology()
@@ -252,7 +312,7 @@ namespace InFlow.MainStudy
                 catch (UnauthorizedAccessException error) { FailFlow(error); }
             }
 
-            if ((screen == Screen.Setup || (!simulation && screen is Screen.Ready or Screen.Break)) &&
+            if ((screen == Screen.Setup || (!simulation && screen == Screen.Ready)) &&
                 Time.unscaledTimeAsDouble >= nextSensorStatusRefresh)
             {
                 nextSensorStatusRefresh = Time.unscaledTimeAsDouble + .4d;
@@ -267,74 +327,39 @@ namespace InFlow.MainStudy
 
         private void DrainPhysiology() => DrainQueuedPhysiology(MaxPhysioPacketsPerUpdate);
 
-        private void DrainQueuedPhysiology(int packetLimit)
+        private void DrainQueuedPhysiology(int packetLimit, DateTimeOffset? endUtc = null)
         {
             if (emotiBit == null) return;
             for (int count = 0; count < packetLimit && emotiBit.TryRead(out var packet); count++)
             {
-                emotiTiming.Observe(packet);
-                if (physio == null) continue;
+                if (endUtc.HasValue && packet.ReceivedUtc >= endUtc.Value) continue;
+                emotiTiming.Observe(packet, endUtc);
+                if (physio == null || packet.ReceivedUtc < physio.StartedUtc) continue;
                 StudyPhysioTimeline.Marker marker = physioTimeline.At(packet.ReceivedUtc);
                 physio.Packet(packet, marker.Phase, marker.TaskForm, marker.CueCycle);
             }
-            DrainEmotiBitArchive(MaxArchiveDatagramsPerUpdate);
-        }
-
-        private void DrainEmotiBitArchive(int limit)
-        {
-            if ((physio == null && breakArchive == null) || emotiBit == null) return;
+            if (physio == null) return;
+            int limit = endUtc.HasValue ? int.MaxValue : MaxArchiveDatagramsPerUpdate;
             for (int count = 0; count < limit && emotiBit.TryReadArchive(out var datagram); count++)
             {
-                if (breakArchive != null && datagram.ReceivedUtc >= breakStarted &&
-                    (physio == null || physio.StartedUtc <= breakStarted || datagram.ReceivedUtc < physio.StartedUtc))
-                {
-                    breakArchive.Write(datagram, new StudyPhysioTimeline.Marker(breakStarted, "inter_round_rest"),
-                        new StudyPhysioTimeline.StageMarker(breakStarted, "inter_round_rest"));
-                    continue;
-                }
-                if (physio == null) continue;
-                StudyPhysioTimeline.Marker marker = physioTimeline.At(datagram.ReceivedUtc);
-                StudyPhysioTimeline.StageMarker stage = physioTimeline.StageAt(datagram.ReceivedUtc);
-                physio.Archive.Write(datagram, marker, stage);
+                if (datagram.ReceivedUtc < physio.StartedUtc ||
+                    (endUtc.HasValue && datagram.ReceivedUtc >= endUtc.Value)) continue;
+                var marker = physioTimeline.At(datagram.ReceivedUtc);
+                physio.Archive.Write(datagram, marker, physioTimeline.StageAt(datagram.ReceivedUtc));
             }
         }
 
-        private void FinishBreakArchive(bool continuing)
-        {
-            if (breakArchive == null) return;
-            int dropped = (continuing ? emotiBit?.SplitArchive() : emotiBit?.StopArchive()) ?? 0;
-            if (dropped > 0) Debug.LogWarning("EmotiBit inter-round datagrams dropped: " + dropped);
-            // On continuation, already have the next file open. Route by the
-            // original receipt time instead of clearing or restarting the socket.
-            DrainQueuedPhysiology(4096);
-            DrainEmotiBitArchive(2048);
-            breakArchive.Dispose();
-            breakArchive = null;
-            if (!continuing) emotiTiming.Dispose();
-        }
-
-        private void ClosePhysiology(bool rest = false)
+        private void ClosePhysiology()
         {
             var boundary = DateTimeOffset.UtcNow;
-            EndPolar(rest, boundary);
-            if (physio == null) { FinishBreakArchive(false); return; }
-            if (rest)
-            {
-                breakStarted = boundary;
-                emotiTiming.Rest(boundary);
-                breakArchive = physio.OpenBreakArchive(boundary);
-            }
-            int droppedDatagrams = (rest ? emotiBit?.SplitArchive() : emotiBit?.StopArchive()) ?? 0;
-            // Include already queued numeric packets even after a long Unity frame.
+            EndPolar(boundary);
+            if (physio == null) return;
+            int droppedDatagrams = emotiBit?.StopArchive() ?? 0;
             var recording = physio;
-            try
-            {
-                DrainQueuedPhysiology(4096);
-                DrainEmotiBitArchive(2048);
-            }
+            try { DrainQueuedPhysiology(4096, boundary); }
             finally
             {
-                if (!rest) emotiTiming.Dispose();
+                emotiTiming.Dispose();
                 physio = null;
                 if (log != null) log.StageWritten -= physioTimeline.Mark;
                 physioTimeline = null;
@@ -411,7 +436,6 @@ namespace InFlow.MainStudy
 
         private void OpenReview(Screen page)
         {
-            if (screen == Screen.Break) { StopPolarRest(); FinishBreakArchive(false); }
             screen = page;
             status = null;
             Draw();
@@ -476,17 +500,17 @@ namespace InFlow.MainStudy
                 if (physio.EdaSamples == 0 || physio.PpgSamples == 0)
                     log.Event("physio_quality", "missing_signals_in_final_segment");
                 var completedRecording = physio;
-                ClosePhysiology(plan.Number < MainStudySchedule.VisitCount);
+                ClosePhysiology();
                 string details = $"segment={completedRecording.Segment};eda_samples={completedRecording.EdaSamples};ppg_samples={completedRecording.PpgSamples};" +
                     $"receiver_dropped_packets={Math.Max(0L, emotiBit.DroppedPackets - initialDroppedPhysioPackets)}";
                 log.Event("physio_end", details);
             }
-            log.Complete();
-            bool finished = plan.Number == MainStudySchedule.VisitCount;
-            status = finished ? $"全部 {MainStudySchedule.VisitCount} 轮已完成，感谢参与。" : null;
+            bool baseline = progress.Step == StudyStep.T0;
+            log.Event("section_end", baseline ? "kind=baseline;step=1" : $"kind=round;step={plan.Number + 1}");
+            if (baseline) log.EndBaseline();
+            else log.Complete();
             DisposeVisit();
-            screen = finished ? Screen.Done : Screen.Break;
-            Draw();
+            ShowSections();
         }
 
         private void Interrupt(Exception error)
@@ -494,7 +518,9 @@ namespace InFlow.MainStudy
             error = physioFailure ?? error;
             if (closing || (log == null && visitCancellation == null)) return;
             EndEegVisit();
-            string reason = error is OperationCanceledException ? "访次已中止。" : error.Message;
+            string reason = error is OperationCanceledException ? "本节已暂停。" : error.Message;
+            try { SaveTimedProgress(force: true); }
+            catch (Exception saveError) { reason += "\n" + saveError.Message; }
             try { ClosePhysiology(); }
             catch (Exception fileError) when (fileError is IOException or UnauthorizedAccessException)
             { reason += "\n生理文件保存错误：" + fileError.Message; }
@@ -503,9 +529,7 @@ namespace InFlow.MainStudy
             finally { DisposeVisit(); }
             if (closing) return;
             forest.SetVisible(false);
-            status = reason + "\n用同一编号可从已记录的进度继续。";
-            screen = Screen.Setup;
-            Draw();
+            ShowSections(reason + "\n用同一编号可从已记录的进度继续。");
         }
 
         private void DisposeVisit()
@@ -530,19 +554,23 @@ namespace InFlow.MainStudy
             {
                 Screen.ReviewTask => "审阅 · 限时心算",
                 Screen.ReviewMeditation => "审阅 · 专注冥想",
-                Screen.Break => "轮间休息",
+                Screen.Ready => $"实验进度  ·  {participantCode}" + (simulation ? "  ·  模拟" : ""),
                 _ when simulation && screen != Screen.Setup => "VR 正念体验 · 模拟",
                 _ => "VR 正念体验",
             });
             switch (screen)
             {
                 case Screen.Setup:
-                    panel.Text($"请输入匿名编号。同一编号完成全部 {MainStudySchedule.VisitCount} 轮。", 49);
+                    panel.Text("请输入匿名编号，查看静息基线和四轮实验。", 49);
                     panel.Text("编号  " + (participantCode.Length == 0 ? "___" : participantCode), 45);
                     panel.Options(Digits, -1, digit => EditCode(digit.ToString()));
                     panel.Button("删除一位", () => EditCode(null));
                     displayedDeviceStatus = DeviceStatus;
-                    if (WindowsHardware) deviceStatusText = panel.Text(displayedDeviceStatus, DeviceStatusHeight);
+                    if (WindowsHardware)
+                    {
+                        deviceStatusText = panel.Text(displayedDeviceStatus, DeviceStatusHeight);
+                        deviceStatusText.fontSize = 20;
+                    }
                     panel.Button("进入实机实验", () => SelectVisit(false), WindowsHardware && participantCode.Length >= 3);
                     panel.Button("模拟演练 · 5 分钟冥想", () => SelectVisit(true));
                     panel.Button("快速演练 · 9 秒冥想", () => SelectVisit(true, fast: true));
@@ -551,27 +579,12 @@ namespace InFlow.MainStudy
                     if (status != null) panel.Text(status, 63);
                     break;
                 case Screen.Ready:
-                    panel.Text($"第 {plan.Number} 轮 · 共 {MainStudySchedule.VisitCount} 轮", 48);
-                    if (log?.Progress != null)
-                        panel.Text("已找到保存的进度。连接设备后，从中断位置继续。", 72);
-                    else if (plan.Number == 1)
-                        panel.Text(fastRehearsal ? "开场静息演练为 5 秒。" : "先在树景中静息 3 分钟，再进入第一轮。", 57);
-                    panel.Text("先评当前感受，再做心算。心算结束后评一次压力，然后进入冥想。", 91);
-                    panel.Text(RouteInstruction, 120);
-                    if (simulation)
-                        panel.Text(fastRehearsal ? "演练冥想 9 秒。" : "演练冥想 5 分钟。", 55);
-                    else
-                    {
-                        displayedDeviceStatus = DeviceStatus;
-                        deviceStatusText = panel.Text(displayedDeviceStatus, DeviceStatusHeight);
-                    }
-                    panel.Button(log?.Progress != null ? "继续已保存的进度" : "我已准备好", BeginVisit);
-                    panel.Button("返回", () => Interrupt(new OperationCanceledException()));
+                    DrawSections();
                     break;
                 case Screen.ReviewTask:
-                    panel.Text("每段心算 2 分钟。低时间压力不设逐题时限，高时间压力每题 8 秒。", 84);
-                    panel.Button("无逐题时限 · 低时间压力", () => PreviewTask(MainStudyGroup.Low));
-                    panel.Button("每题 8 秒 · 高时间压力", () => PreviewTask(MainStudyGroup.High));
+                    panel.Text("每段 2 分钟。高压显示实时成绩，答错时作答手柄短振。低压只确认提交。", 115);
+                    panel.Button("低压 · 自定节奏", () => PreviewTask(MainStudyGroup.Low));
+                    panel.Button("高压 · 每题 8 秒", () => PreviewTask(MainStudyGroup.High));
                     panel.Button("返回", () => OpenReview(Screen.Setup));
                     if (status != null) panel.Text(status, 100);
                     break;
@@ -587,21 +600,12 @@ namespace InFlow.MainStudy
                 case Screen.Survey:
                     DrawSurvey();
                     break;
-                case Screen.Break:
-                    panel.Text($"第 {plan.Number} / {MainStudySchedule.VisitCount} 轮已完成。", 48);
-                    panel.Text("休息一下，按自己的节奏呼吸。准备好后，点击继续。", 100);
-                    displayedDeviceStatus = DeviceStatus;
-                    if (!simulation) deviceStatusText = panel.Text(displayedDeviceStatus, DeviceStatusHeight);
-                    if (status != null) panel.Text(status, 63);
-                    panel.Button($"继续第 {plan.Number + 1} 轮", ContinueAfterBreak);
-                    panel.Button("返回开始", () => OpenReview(Screen.Setup));
-                    break;
-                case Screen.Done:
-                    panel.Text(status, 100);
-                    panel.Button("返回开始", () => OpenReview(Screen.Setup));
-                    break;
             }
-            if (screen == Screen.Ready) panel.Hint("按扳机或鼠标选择 · 播放中按右手柄握键或 Esc 中止");
+            if (screen == Screen.Ready)
+            {
+                if (simulation || brainLife == null || session.nextStep == 0)
+                    panel.Hint("退出后可在本机输入同一编号继续");
+            }
             else if (screen != Screen.Setup || status == null)
                 panel.Hint("用手柄指向选项，按扳机选择  ·  桌面用鼠标");
         }
@@ -697,7 +701,7 @@ namespace InFlow.MainStudy
                 try { ClosePhysiology(); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Debug.LogException(error); }
             }
-            finally { breakArchive?.Dispose(); emotiTiming.Dispose(); ShutdownPolar(); }
+            finally { emotiTiming.Dispose(); ShutdownPolar(); }
             emotiBit?.Dispose();
             DisposeVisit();
             if (pointerMaterial != null) Destroy(pointerMaterial);

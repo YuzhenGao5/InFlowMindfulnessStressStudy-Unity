@@ -15,7 +15,6 @@ namespace InFlow.MainStudy
         private int latestGeneration = -1;
         private StudyTimingFile file;
         private DateTimeOffset start;
-        private DateTimeOffset? rest, previousRest;
         private StudyPhysioTimeline timeline;
         private bool disabled;
         internal string State { get; private set; } = "warming";
@@ -61,9 +60,7 @@ namespace InFlow.MainStudy
         internal void Start(StudyPhysioRecording physio, string participant, string attempt, MainStudyVisit plan,
             StudyPhysioTimeline marks)
         {
-            DateTimeOffset? transition = rest;
             Dispose();
-            previousRest = transition;
             disabled = false;
             start = physio.StartedUtc;
             timeline = marks;
@@ -73,12 +70,12 @@ namespace InFlow.MainStudy
                 "phase,stage_task_form,cue_cycle,event_stage,event_utc,sample_method,packet_quality,compressed");
         }
 
-        // Called in setup and breaks too. Setup consumes timing only. The
-        // preceding participant's file stays open across the inter-round rest.
-        internal void Observe(StudyEmotiBitPacket packet)
+        // Continue calibrating standby traffic in memory. Each section owns
+        // one output file, including the optional last drain before disposal.
+        internal void Observe(StudyEmotiBitPacket packet, DateTimeOffset? endUtc = null)
         {
-            if (disabled || packet.Values == null || packet.Values.Length == 0) return;
-            try { Process(packet); }
+            if (packet.Values == null || packet.Values.Length == 0) return;
+            try { Process(packet, endUtc); }
             catch (Exception ex)
             {
                 disabled = true;
@@ -87,7 +84,7 @@ namespace InFlow.MainStudy
             }
         }
 
-        private void Process(StudyEmotiBitPacket p)
+        private void Process(StudyEmotiBitPacket p, DateTimeOffset? endUtc)
         {
             if (!connections.TryGetValue(p.Generation, out var session))
             {
@@ -139,7 +136,8 @@ namespace InFlow.MainStudy
                 channel.Last = p.DeviceMs;
                 channel.End = fit.EndUtc;
             }
-            if (file == null || file.Failed || p.ReceivedUtc < start) return;
+            if (file == null || file.Failed || p.ReceivedUtc < start ||
+                (endUtc.HasValue && p.ReceivedUtc >= endUtc.Value)) return;
             string common = string.Join(",", session.Id, Iso(p.ReceivedUtc), p.DeviceMs.ToString(Inv),
                 p.Sequence.ToString(Inv), p.Tag, count.ToString(Inv), fit.Csv());
             for (int i = 0; i < count; i++)
@@ -149,14 +147,13 @@ namespace InFlow.MainStudy
                 // No fictitious regularly spaced beats for derived HR and BI.
                 var utc = irregular ? fit.EndUtc : StudySensorClock.MapSample(fit, unordered ? null : previous,
                     earlier, period * (count - 1), i, count, out compressed);
-                bool before = utc < start;
-                DateTimeOffset? restStart = before ? previousRest : rest;
-                bool onBreak = restStart.HasValue && utc >= restStart.Value;
-                var marker = onBreak ? new StudyPhysioTimeline.Marker(restStart.Value, "inter_round_rest") : timeline.At(utc);
-                var stage = onBreak ? new StudyPhysioTimeline.StageMarker(restStart.Value, "inter_round_rest") : timeline.StageAt(utc);
+                // A packet received just after start can hold earlier samples.
+                if (utc < start || (endUtc.HasValue && utc >= endUtc.Value)) continue;
+                var marker = timeline.At(utc);
+                var stage = timeline.StageAt(utc);
                 file.Write(string.Join(",", common, i.ToString(Inv), p.Values[i].ToString("R", Inv),
                     (p.DeviceMs - earlier).ToString("F3", Inv), Iso(utc), (utc - start).TotalSeconds.ToString("F6", Inv),
-                    before && !onBreak ? "pre_segment" : Csv(marker.Phase), Csv(marker.TaskForm), marker.CueCycle?.ToString(Inv) ?? "",
+                    Csv(marker.Phase), Csv(marker.TaskForm), marker.CueCycle?.ToString(Inv) ?? "",
                     Csv(stage.Name), stage.Name == null ? "" : Iso(stage.Utc), method, quality, compressed ? "1" : "0"));
             }
         }
@@ -165,14 +162,11 @@ namespace InFlow.MainStudy
 
         internal static string Display(string state) => state == "fixed" ? "已校时" : "校时中";
 
-        internal void Rest(DateTimeOffset utc) => rest = utc;
-
         public void Dispose()
         {
             file?.Dispose();
             file = null;
             timeline = null;
-            rest = previousRest = null;
         }
     }
 }

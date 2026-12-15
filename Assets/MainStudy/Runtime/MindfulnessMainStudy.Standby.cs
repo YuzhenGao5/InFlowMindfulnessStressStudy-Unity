@@ -32,7 +32,7 @@ namespace InFlow.MainStudy
         private void PollVestStandby()
         {
             if (!standbyEnabled || closing || monitoringDevices || vest != null) return;
-            if (screen is not (Screen.Setup or Screen.Break or Screen.Ready or Screen.ReviewMeditation)) return;
+            if (screen is not (Screen.Setup or Screen.Ready or Screen.ReviewMeditation)) return;
             if (standbyPending != null)
             {
                 if (!standbyPending.IsCompleted) return;

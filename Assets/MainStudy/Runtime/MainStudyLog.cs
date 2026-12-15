@@ -37,9 +37,12 @@ namespace InFlow.MainStudy
         private bool closed;
         private int nextRating;
         private string lastProgressJson;
+        private MainStudySession session;
 
         internal string Path { get; }
         internal string TmsVersion { get; }
+        internal const string FeedbackVersion = "pressure-feedback-v1";
+        internal string ArithmeticVersion { get; }
         internal string AttemptId => attemptId;
         internal MainStudyProgress Progress => lastProgressJson == null
             ? null : JsonUtility.FromJson<MainStudyProgress>(lastProgressJson);
@@ -52,7 +55,10 @@ namespace InFlow.MainStudy
             this.assignment = assignment;
             this.visit = visit;
             this.visitLock = visitLock;
-            TmsVersion = resume?.TmsVersion ?? FindPriorTmsVersion(directory, visit.Number);
+            AttemptState prior = resume ?? FindPreviousVisit(directory, visit.Number);
+            TmsVersion = prior == null ? StudyTms.Version : prior.TmsVersion ?? StudyTms.LegacyVersion;
+            // A participant who started on the earlier task keeps that interface, even after a restart.
+            ArithmeticVersion = prior == null ? FeedbackVersion : prior.ArithmeticVersion ?? "deadline-only";
             attemptId = resume?.AttemptId ?? Guid.NewGuid().ToString("N");
             Path = resume?.Path ?? System.IO.Path.Combine(directory, "visit-" + visit.Number + "-" + attemptId + ".csv");
             nextRating = resume?.RatingCount ?? 0;
@@ -72,7 +78,7 @@ namespace InFlow.MainStudy
                 {
                     writer.WriteLine(Header);
                     Write("visit_start", "visit", details:
-                        $"design={schedule.Protocol};condition_order={assignment.ConditionOrder};t2={TmsVersion}");
+                        $"design={schedule.Protocol};condition_order={assignment.ConditionOrder};t2={TmsVersion};arithmetic_feedback={ArithmeticVersion}");
                 }
                 else
                 {
@@ -89,7 +95,7 @@ namespace InFlow.MainStudy
         }
 
         internal static MainStudyLog Begin(MainStudySchedule schedule, MainStudyAssignment assignment, int visit,
-            string profile = null)
+            string profile = null, MainStudySession session = null)
         {
             MainStudyVisit plan = assignment.Visit(visit);
             string directory = schedule.ParticipantDirectory(assignment);
@@ -100,13 +106,64 @@ namespace InFlow.MainStudy
                 if (schedule.NextVisit(assignment) != visit)
                     throw new InvalidOperationException("Only the next unfinished visit can start.");
                 AttemptState resume = FindResumableAttempt(directory, assignment, plan, schedule.Mode, profile);
-                return new MainStudyLog(schedule, assignment, plan, directory, ownedLock, resume);
+                if (session != null && (session.participantCode != assignment.Code || session.nextStep == 0 ||
+                    session.NextVisit != visit || session.nextStep != SectionNumber(visit, resume)))
+                    throw new InvalidOperationException("该编号的进度已变化，请重新打开步骤页。");
+                return new MainStudyLog(schedule, assignment, plan, directory, ownedLock, resume) { session = session };
             }
             catch
             {
                 ownedLock.Dispose();
                 throw;
             }
+        }
+
+        private static int SectionNumber(int visit, AttemptState state)
+        {
+            if (visit > 1) return visit + 1;
+            if (state?.ProgressJson == null) return 1;
+            var step = JsonUtility.FromJson<MainStudyProgress>(state.ProgressJson).Step;
+            return step is StudyStep.Baseline or StudyStep.Practice ? 1 : 2;
+        }
+
+        // Inspect only committed rows. Opening the step menu never opens a study attempt.
+        internal static MainStudySession Inspect(MainStudySchedule schedule, MainStudyAssignment assignment, string profile)
+        {
+            string directory = schedule.ParticipantDirectory(assignment);
+            Directory.CreateDirectory(directory);
+            using var guard = MainStudySchedule.OpenLock(System.IO.Path.Combine(directory, "visit.lock"));
+            var state = new MainStudySession(schedule, assignment, profile);
+            int next = schedule.NextVisit(assignment);
+            for (int i = 1; i <= MainStudySchedule.VisitCount && (next == 0 || i < next); i++)
+            {
+                var done = FindPreviousVisit(directory, i + 1);
+                state.steps[i].attemptId = done.AttemptId;
+                if (i == 1) state.steps[0].attemptId = done.AttemptId;
+            }
+            if (next == 0) state.Advance(0, false, null);
+            else
+            {
+                var attempt = FindResumableAttempt(directory, assignment, assignment.Visit(next), schedule.Mode, profile);
+                int section = SectionNumber(next, attempt);
+                var saved = attempt == null ? null : JsonUtility.FromJson<MainStudyProgress>(attempt.ProgressJson);
+                if (next == 1) state.steps[0].attemptId = attempt?.AttemptId;
+                bool started = saved != null && (section == 1 || attempt.RoundStarted || saved.Step != StudyStep.T0 ||
+                    saved.SurveyIndex > 0 || saved.Answers?.Any(value => value >= 0) == true);
+                if (started) state.steps[section - 1].attemptId = attempt.AttemptId;
+                state.Advance(section, started, saved);
+            }
+            state.Save(directory);
+            return state;
+        }
+
+        // The baseline uses the first visit's identity, but its recording ends here.
+        // A T0 checkpoint lets the first round reopen that visit in a new sensor segment.
+        internal void EndBaseline()
+        {
+            if (visit.Number != 1 || nextRating != 0 || Progress?.Step != StudyStep.T0)
+                throw new InvalidOperationException("Cannot close an unfinished baseline.");
+            Write("section_complete", "baseline");
+            Close();
         }
 
         internal void Event(string stage, string details = null, string taskForm = null, MainStudyProgress progress = null) =>
@@ -210,20 +267,20 @@ namespace InFlow.MainStudy
             return latest;
         }
 
-        private static string FindPriorTmsVersion(string directory, int visit)
+        private static AttemptState FindPreviousVisit(string directory, int visit)
         {
             if (visit > 1)
             {
-                // Keep questionnaire wording consistent across rounds for a participant who already started.
+                // Keep both questionnaire wording and arithmetic feedback consistent across rounds.
                 int previous = visit - 1;
                 foreach (string file in Directory.EnumerateFiles(directory, $"visit-{previous}-*.csv"))
                 {
                     AttemptState state = ReadAttempt(file, previous);
                     if (state?.Completed == true)
-                        return state.TmsVersion ?? StudyTms.LegacyVersion;
+                        return state;
                 }
             }
-            return StudyTms.Version;
+            return null;
         }
 
         private static AttemptState ReadAttempt(string path, int visit)
@@ -277,6 +334,10 @@ namespace InFlow.MainStudy
                     state.StressCondition = fields[8];
                     state.Direction = fields[10];
                     state.TaskForm = fields[11];
+                    const string feedbackKey = "arithmetic_feedback=";
+                    string feedback = fields[13].Split(';').FirstOrDefault(part =>
+                        part.StartsWith(feedbackKey, StringComparison.Ordinal));
+                    state.ArithmeticVersion = feedback?[feedbackKey.Length..];
                 }
                 else if (fields[3] != state.ParticipantCode || fields[4] != state.Mode ||
                     fields[8] != state.StressCondition || fields[10] != state.Direction || fields[11] != state.TaskForm)
@@ -288,6 +349,8 @@ namespace InFlow.MainStudy
                         throw new InvalidDataException("Saved visit ratings are out of order: " + path);
                     state.RatingCount++;
                 }
+                if (fields[12] == "T0_shown" || fields[12] == "section_start" && fields[13].StartsWith("kind=round;"))
+                    state.RoundStarted = true;
                 if (fields[0] == "visit_complete")
                 {
                     if (state.RatingCount != RatingStages.Length)
@@ -363,11 +426,11 @@ namespace InFlow.MainStudy
             internal readonly string AttemptId;
             internal int CommittedBytes;
             internal string ParticipantCode, Mode, StressCondition, Direction, TaskForm, ProgressJson;
-            internal string TmsVersion;
+            internal string TmsVersion, ArithmeticVersion;
             internal DateTimeOffset LastUtc;
             internal long ElapsedMs;
             internal int RatingCount;
-            internal bool Completed;
+            internal bool Completed, RoundStarted;
 
             internal AttemptState(string path, string attemptId, int committedBytes)
             {
@@ -400,6 +463,18 @@ namespace InFlow.MainStudy
             stream.Flush(true);
             if (progressJson != null) lastProgressJson = progressJson;
             if (eventName is "stage" or "rating") StageWritten?.Invoke(utc, stage, taskForm, details);
+            // Do not put a second filesystem operation between a cue timestamp and the first
+            // vest command. The next one-second snapshot includes all cue indices.
+            if (session != null && (eventName == "visit_complete" ||
+                progress != null && stage is not ("cue_start" or "cue_missed")))
+            {
+                int number = session.nextStep;
+                if (number > 0) session.steps[number - 1].attemptId = attemptId;
+                if (eventName == "visit_complete") session.Advance(visit.Number == MainStudySchedule.VisitCount ? 0 : visit.Number + 2, false, null);
+                else if (stage == "session_baseline_end") session.Advance(2, false, progress);
+                else session.Advance(number, true, progress);
+                session.Save(System.IO.Path.GetDirectoryName(Path));
+            }
         }
 
         private void Close()

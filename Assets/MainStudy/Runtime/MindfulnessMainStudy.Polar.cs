@@ -84,29 +84,19 @@ namespace InFlow.MainStudy
             }
         }
 
-        private void EndPolar(bool rest, DateTimeOffset? boundary = null)
+        private void EndPolar(DateTimeOffset? boundary = null)
         {
             if (polarVisit == null) return;
-            var now = boundary ?? DateTimeOffset.UtcNow;
-            if (rest)
-            {
-                try { polarVisit.Rest(now); }
-                catch (Exception error) { PolarFailure(polarVisit, error); }
-                return;
-            }
-            polarVisit.End(now);
+            // In-flight notifications may arrive in the menu. Only samples
+            // timestamped before the section boundary belong to this window.
+            polarVisit.End(boundary ?? DateTimeOffset.UtcNow);
             polarVisit = null;
-        }
-
-        private void StopPolarRest()
-        {
-            if (polarVisit?.Resting == true) EndPolar(false);
         }
 
         private void ShutdownPolar()
         {
             if (polar == null) return;
-            EndPolar(false);
+            EndPolar();
             // At scene teardown only, allow one final PMD notification in flight.
             if (polarWindows.Count > 0 && polar.HasFreshSamples)
                 System.Threading.Thread.Sleep(850);

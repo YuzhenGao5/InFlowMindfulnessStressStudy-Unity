@@ -21,14 +21,13 @@ namespace InFlow.MainStudy
         private readonly StudyPhysioTimeline timeline;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly DateTimeOffset start;
-        private DateTimeOffset? rest, end;
+        private DateTimeOffset? end;
         private readonly long firstDropped;
         private long ppg, hr, missing, drops;
         private DateTimeOffset? lastPpg;
         private string previousSession;
         private bool stale;
         private bool disposed;
-        internal bool Resting => rest.HasValue && !end.HasValue;
         internal bool Accepts(DateTimeOffset stamp) => stamp >= start && (!end.HasValue || stamp < end.Value);
         internal bool Finished(DateTimeOffset now) => end.HasValue && (now - end.Value).TotalSeconds >= 3;
 
@@ -75,12 +74,6 @@ namespace InFlow.MainStudy
             Flush();
         }
 
-        internal void Rest(DateTimeOffset utc)
-        {
-            rest = utc;
-            Note(utc, "inter_round_rest");
-        }
-
         internal void End(DateTimeOffset utc) => end ??= utc;
 
         internal void Write(StudyPolarReader.Entry item)
@@ -88,9 +81,8 @@ namespace InFlow.MainStudy
             DateTimeOffset utc = item.SampleUtc;
             if (!Accepts(utc)) return;
             if (item.Kind == "status") { Note(utc, item.Payload, item.Session); return; }
-            bool onBreak = rest.HasValue && utc >= rest.Value;
-            var marker = onBreak ? new StudyPhysioTimeline.Marker(rest.Value, "inter_round_rest") : timeline.At(utc);
-            var stage = onBreak ? new StudyPhysioTimeline.StageMarker(rest.Value, "inter_round_rest") : timeline.StageAt(utc);
+            var marker = timeline.At(utc);
+            var stage = timeline.StageAt(utc);
             bool optical = item.Kind == "PPG";
             data.WriteLine(prefix + string.Join(",", Iso(item.ReceivedUtc), Elapsed(item.ReceivedUtc), Csv(marker.Phase),
                 Csv(marker.TaskForm), marker.CueCycle?.ToString(Inv) ?? "", Csv(stage.Name),
@@ -123,7 +115,7 @@ namespace InFlow.MainStudy
                 stale = true;
                 Note(now, lastPpg.HasValue ? "ppg_timeout" : "no_ppg_yet", previousSession);
             }
-            if (dropped - firstDropped != drops)
+            if (!end.HasValue && dropped - firstDropped != drops)
             {
                 drops = dropped - firstDropped;
                 Note(now, "queue_overflow");

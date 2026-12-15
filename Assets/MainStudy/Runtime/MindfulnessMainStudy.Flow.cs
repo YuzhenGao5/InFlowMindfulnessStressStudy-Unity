@@ -12,6 +12,8 @@ namespace InFlow.MainStudy
     {
         private const int QuickTaskSeconds = 6;
         private const int QuickHighDeadlineSeconds = 2;
+        private const int AnswerFeedbackMs = 500;
+        private bool ShowTaskFeedback => log == null || log.ArithmeticVersion == MainStudyLog.FeedbackVersion;
         private MainStudyProgress progress;
         private Action<double> captureProgress;
         private double nextProgressSave;
@@ -27,15 +29,22 @@ namespace InFlow.MainStudy
 
         private async void BeginVisit()
         {
-            if (screen != Screen.Ready) return;
+            if (screen != Screen.Ready || session == null || session.nextStep == 0 || visitCancellation != null) return;
+            bool baseline = session.nextStep == 1;
+            bool resumeSection = session.Resuming;
+            visitCancellation = new CancellationTokenSource();
             ShowBusy(simulation ? "正在开始流程演练。" : "正在检查马甲与 EmotiBit。", true);
             CancellationToken token = visitCancellation.Token;
             try
             {
-                bool restored = log.Progress != null;
-                StudyStep first = plan.Number == 1 ? StudyStep.Baseline : StudyStep.T0;
-                progress = log.Progress ?? NewProgress(first);
-                if (!restored) log.SaveProgress(progress);
+                plan = enrollment.Visit(session.NextVisit);
+                log = MainStudyLog.Begin(participantSchedule, enrollment, plan.Number, Profile, session);
+                progress = log.Progress;
+                if (progress == null)
+                {
+                    progress = NewProgress(baseline ? StudyStep.Baseline : StudyStep.T0);
+                    log.SaveProgress(progress);
+                }
                 else if (progress.Step == StudyStep.Practice)
                     FinishStep(StudyStep.Baseline, "task_practice_skipped", "reason=opening_practice_removed");
                 if (progress.Step == StudyStep.Complete)
@@ -44,16 +53,20 @@ namespace InFlow.MainStudy
                     FinishVisit();
                     return;
                 }
-                if (!simulation) StartPhysiology();
-                log.Event("visit_ready", $"induction=time-pressure-arithmetic;time_pressure={plan.Group};" +
-                    $"visual=gold-tree-v2;profile={Profile};guidance=countdown-voice-v2;rest=single-opening-baseline;" +
-                    $"t1=single-stress-0-100;t2={log.TmsVersion}", plan.TaskForm);
-
+                if (!simulation) TryTakeStandbyVest();
                 monitoringDevices = true;
-                usingXr = !simulation && UnityEngine.XR.XRSettings.isDeviceActive;
+                usingXr = !simulation && (expectHeadset || UnityEngine.XR.XRSettings.isDeviceActive);
                 UpdateConnection();
                 await WaitForDevices(token);
-                if (restored)
+                if (!simulation) StartPhysiology();
+                log.Event("section_start", $"kind={(baseline ? "baseline" : "round")};step={session.nextStep};" +
+                    $"resume={resumeSection};segment={physio?.Segment ?? 0}", progress: progress);
+                if (!baseline)
+                    log.Event("visit_ready", $"induction={(ShowTaskFeedback ? "arithmetic-pressure" : "time-pressure-arithmetic")};" +
+                        $"arithmetic_feedback={log.ArithmeticVersion};time_pressure={plan.Group};" +
+                        $"visual=gold-tree-v2;profile={Profile};guidance=countdown-voice-v2;rest=single-opening-baseline;" +
+                        $"sections=5;practice_progress=gold-line;t1=single-stress-0-100;t2={log.TmsVersion}", plan.TaskForm);
+                if (resumeSection)
                 {
                     log.Event("phase_restored", $"step={progress.Step};phase={CurrentPhase()};" +
                         $"active_ms={progress.Elapsed * 1000:F0};item={progress.Item + 1};question={progress.SurveyIndex + 1}",
@@ -64,7 +77,10 @@ namespace InFlow.MainStudy
                     await WaitForDevices(token);
                     switch (progress.Step)
                     {
-                        case StudyStep.Baseline: await RunOpeningBaseline(token); break;
+                        case StudyStep.Baseline:
+                            await RunOpeningBaseline(token);
+                            FinishVisit();
+                            return;
                         case StudyStep.T0: await RunSurvey(Moment.T0, token); break;
                         case StudyStep.Arithmetic: await RunArithmetic(plan.TaskForm, plan.Group, token); break;
                         case StudyStep.T1: await RunSurvey(Moment.T1, token); break;
@@ -82,7 +98,6 @@ namespace InFlow.MainStudy
 
         private void StartPhysiology()
         {
-            TryTakeStandbyVest();
             DrainPhysiology();
             physio = new StudyPhysioRecording(log.Path, participantCode, plan.Number, plan);
             initialDroppedPhysioPackets = emotiBit.DroppedPackets;
@@ -90,8 +105,7 @@ namespace InFlow.MainStudy
             log.StageWritten += physioTimeline.Mark;
             emotiTiming.Start(physio, participantCode, log.AttemptId, plan, physioTimeline);
             StartPolar();
-            if (breakArchive == null) emotiBit.StartArchive();
-            else FinishBreakArchive(true);
+            emotiBit.StartArchive();
             log.Event("physio_start", $"source=emotibit_native;segment={physio.Segment};file={Path.GetFileName(physio.Path)}");
             if (brainLife == null) return;
             eegVisit = new StudyEegRecording(log, participantCode, plan, physioTimeline, physio.StartedUtc, physio.Segment);
@@ -203,7 +217,7 @@ namespace InFlow.MainStudy
             int duration = fastRehearsal ? QuickBaselineSeconds : OpeningBaselineSeconds;
             string timeText = fastRehearsal ? $"{duration} 秒" : $"{duration / 60} 分钟";
             await RunIntro("开场静息",
-                $"请保持坐姿和自然呼吸，睁眼安静地看着生命之树。静息 {timeText} 后自动进入问卷。",
+                $"请保持坐姿和自然呼吸，睁眼安静地看着生命之树。静息 {timeText} 后自动保存并返回步骤页。",
                 "session_baseline", InstructionsSeconds, countIn: false, token);
             if (progress.Intro != StageIntro.Active)
             {
@@ -235,6 +249,13 @@ namespace InFlow.MainStudy
                 ? (fastRehearsal ? "演练中每道题最多 2 秒，超时进入下一题。" : "每道题最多 8 秒，超时自动进入下一题。")
                 : "按自己的速度逐题作答。每道题没有单独的时限。";
             string instructions = explanation + "请尽量又快又准。心算结束后，请评一下当前的压力。";
+            if (ShowTaskFeedback)
+            {
+                instructions = group == MainStudyGroup.High
+                    ? $"每题最多 {(fastRehearsal ? QuickHighDeadlineSeconds : StudyArithmetic.HighDeadlineSeconds)} 秒，请尽快准确作答。" +
+                      "成绩实时显示。答对显示绿色，答错显示红色，作答手柄会短振。超时自动换题。"
+                    : "请按舒适的节奏计算。每题不限时，不要求完成题数。选好后会显示“已提交”。";
+            }
             await RunIntro(title, instructions, "task", fastRehearsal ? 1 : InstructionsSeconds, countIn: true, token, form);
             double blockSeconds = fastRehearsal ? QuickTaskSeconds : StudyArithmetic.BlockSeconds;
             double limit = group == MainStudyGroup.Low ? double.PositiveInfinity
@@ -243,8 +264,13 @@ namespace InFlow.MainStudy
             {
                 progress.Intro = StageIntro.Active;
                 string deadlineText = double.IsPositiveInfinity(limit) ? "none" : FormattableString.Invariant($"{limit:0.0}");
-                log?.Event("task_start", FormattableString.Invariant(
-                    $"deadline_s={deadlineText};planned_s={blockSeconds:0.0};pacing=response_or_timeout"), form, progress);
+                string settings = FormattableString.Invariant(
+                    $"deadline_s={deadlineText};planned_s={blockSeconds:0.0};pacing=response_or_timeout");
+                if (ShowTaskFeedback)
+                    settings += $";arithmetic_feedback={MainStudyLog.FeedbackVersion};feedback_ms={AnswerFeedbackMs};" +
+                        (group == MainStudyGroup.High ? "display=live_score;error_haptics=answer_controller" :
+                            "display=neutral;error_haptics=off");
+                log?.Event("task_start", settings, form, progress);
             }
             ArithmeticItem[] items = StudyArithmetic.Build(form);
             double started = ActiveNow - progress.Elapsed;
@@ -271,6 +297,9 @@ namespace InFlow.MainStudy
             double deadline = itemStart + limit;
             double itemEnd = Math.Min(deadline, blockEnd);
             bool resolved = false;
+            bool high = !double.IsPositiveInfinity(limit);
+            StudyPanel.ArithmeticView feedbackView = null;
+            double feedbackEnd = 0;
             void Capture(double now)
             {
                 progress.Elapsed = Math.Clamp(now - started, 0, blockEnd - started);
@@ -307,6 +336,23 @@ namespace InFlow.MainStudy
                         $"item={itemNumber};selected={item.Options[option.Value]};correct={correct};rt_ms={rt * 1000:0}"), form, progress);
                 log?.Event("task_item_end", FormattableString.Invariant(
                     $"item={itemNumber};result={result};rt_ms={(answered ? rt * 1000 : null):0}"), form, answered ? null : progress);
+
+                // A block cut-off is neither a wrong answer nor a timed-out trial.
+                if (feedbackView == null || result == "block_end") return;
+                int wrong = progress.Answered - progress.Correct;
+                feedbackView.Confirm(option, correct, progress.Correct, wrong, progress.Timeouts);
+                string hand = "none";
+                bool request = high && result == "incorrect";
+                bool submitted = request && answerPointer != null && answerPointer.TryPulseError(out hand);
+                string haptic = !request ? "off" : submitted ? "submitted" : "unavailable";
+                string visual = high ? result : "submitted";
+                double onset = ActiveNow;
+                feedbackEnd = Math.Min(blockEnd, onset + AnswerFeedbackMs / 1000d);
+                log?.Event("task_feedback", $"item={itemNumber};visual={visual};answered={progress.Answered};" +
+                    $"correct_count={progress.Correct};incorrect_count={wrong};timeouts={progress.Timeouts};" +
+                    $"controller_haptic={haptic};hand={hand};" +
+                    FormattableString.Invariant($"amplitude={(request ? StudyControllerRay.ErrorAmplitude : 0):0.00};duration_ms={(request ? StudyControllerRay.ErrorDurationMs : 0)};display_ms={Math.Max(0, feedbackEnd - onset) * 1000:0}"),
+                    form);
             }
 
             void Choose(int option)
@@ -320,16 +366,27 @@ namespace InFlow.MainStudy
             {
                 panel.Clear();
                 panel.Title(title);
-                panel.Text($"第 {itemNumber} 题", 53);
-                panel.Text(item.Prompt, 93);
-                UnityEngine.UI.Text timer = panel.Text("", 63);
-                panel.Options(item.Options, -1, Choose);
+                UnityEngine.UI.Text timer = null;
+                if (ShowTaskFeedback)
+                {
+                    feedbackView = new StudyPanel.ArithmeticView(panel, high, itemNumber, item.Prompt,
+                        item.Options, Choose, progress.Correct, progress.Answered - progress.Correct, progress.Timeouts);
+                }
+                else
+                {
+                    panel.Text($"第 {itemNumber} 题", 53);
+                    panel.Text(item.Prompt, 93);
+                    timer = panel.Text("", 63);
+                    panel.Options(item.Options, -1, Choose);
+                }
                 panel.Hint("用手柄扳机作答  ·  Esc 或右手柄握键中止");
                 int lastTenth = -1;
                 while (!resolved && ActiveNow < itemEnd)
                 {
                     await WaitForDevices(token);
-                    if (!double.IsPositiveInfinity(limit))
+                    if (feedbackView != null)
+                        feedbackView.Tick(itemEnd - ActiveNow, limit);
+                    else if (high)
                     {
                         int tenth = Math.Max(0, (int)Math.Ceiling((itemEnd - ActiveNow) * 10));
                         if (tenth != lastTenth)
@@ -340,6 +397,13 @@ namespace InFlow.MainStudy
             }
             await WaitForDevices(token);
             Resolve(null, ActiveNow);
+            if (feedbackEnd > ActiveNow)
+            {
+                // Match the acknowledgement interval, count it within the block, and stop the clock on pause.
+                captureProgress = now => progress.Elapsed = Math.Clamp(now - started, 0, blockEnd - started);
+                await WaitUntil(feedbackEnd, token);
+                captureProgress = null;
+            }
         }
 
         private async Task RunIntro(string title, string instructions, string stage, double seconds, bool countIn,
@@ -415,6 +479,7 @@ namespace InFlow.MainStudy
             forest.ResetFlow();
             forest.SetVisible(true);
             meditationKey = Guid.NewGuid().ToString("N");
+            forest.SetPracticeProgress((float)(progress.Elapsed / duration));
             cueQuality = StudyCueQuality.Open(physio, participantCode, log, plan, wave.DurationMs);
             if (resumedCycle > 0)
                 cueQuality?.ResumedRemainder(resumedCycle, cueTimes[resumedCycle - 1] * 1000);
@@ -426,6 +491,7 @@ namespace InFlow.MainStudy
                 {
                     await WaitForDevices(token);
                     double elapsed = ActiveNow - started;
+                    forest.SetPracticeProgress((float)(elapsed / duration));
                     if (elapsed < duration && progress.NextReminder < reminders.Length && elapsed >= reminders[progress.NextReminder])
                     {
                         bool ending = progress.NextReminder == reminders.Length - 1;
