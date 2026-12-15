@@ -192,6 +192,58 @@ namespace InFlow.RouteStudy
             top += 56;
         }
 
+        private static readonly Color32[] ConditionColors =
+        {
+            new Color32(99, 227, 165, 255), new Color32(126, 196, 255, 255),
+            new Color32(255, 143, 143, 255), new Color32(255, 190, 106, 255)
+        };
+
+        internal void BalanceTable(InFlow.MainStudy.MainStudyBalance balance, int selected, Action<int> select)
+        {
+            const int w = 558, rowHeight = 47;
+            string[] conditions = { "A  低压下行", "B  低压上行", "C  高压下行", "D  高压上行" };
+            for (int col = 0; col < 4; col++)
+                Label(content, conditions[col], Margin + col * w / 4f, top, w / 4f, 35, 19,
+                    ConditionColors[col], TextAnchor.MiddleCenter);
+            top += 40;
+            Label(content, "顺序", Margin, top, 52, 30, 17, Muted, TextAnchor.MiddleCenter);
+            for (int col = 0; col < 4; col++)
+                Label(content, $"第{col + 1}轮", Margin + 55 + col * 62, top, 62, 30, 16, Muted, TextAnchor.MiddleCenter);
+            string[] headings = { "目标", "已完成", "剩余" };
+            for (int i = 0; i < headings.Length; i++)
+                Label(content, headings[i], Margin + 303 + i * 85, top, 85, 30, 17, Muted, TextAnchor.MiddleCenter);
+            top += 33;
+            for (int i = 0; i < balance.Available.Length; i++)
+            {
+                int seq = i + 1;
+                bool canSelect = select != null && balance.Available[i] > 0;
+                RectTransform row = Rect("Sequence " + seq, content, Margin, top, w, rowHeight, typeof(Image));
+                var bg = row.GetComponent<Image>();
+                bg.color = selected == seq ? ButtonSelected : canSelect ? ButtonNormal : new Color32(29, 45, 53, 255);
+                Label(row, "S" + seq, 0, 0, 52, rowHeight, 21, Ink, TextAnchor.MiddleCenter);
+                for (int j = 0; j < 4; j++)
+                {
+                    int key = InFlow.MainStudy.MainStudyAssignment.ConditionIndex(seq, j + 1);
+                    var tag = Rect("Condition", row, 70 + j * 62, 8, 31, 31, typeof(Image));
+                    tag.GetComponent<Image>().color = ConditionColors[key];
+                    Label(tag, ((char)('A' + key)).ToString(), 0, 0, 31, 31, 20, Surface, TextAnchor.MiddleCenter);
+                }
+                int target = InFlow.MainStudy.MainStudyBalance.PerSequence;
+                int[] counts = { target, balance.Completed[i], balance.Available[i] };
+                for (int j = 0; j < counts.Length; j++)
+                    Label(row, counts[j].ToString(), 303 + j * 85, 0, 85, rowHeight, 22,
+                        j == 2 && counts[j] > 0 ? Accent : j == 0 ? Muted : Ink, TextAnchor.MiddleCenter);
+                if (canSelect) hotspots.Add(new Hotspot(bg, bg.color, () => select(seq)));
+                top += rowHeight + 5;
+            }
+        }
+
+        internal void RandomSequence(bool selected, Action choose)
+        {
+            AddButton("按剩余名额随机分配", Margin, top, Width - 2 * Margin, 43, 21, choose, selected, true);
+            top += 49;
+        }
+
         internal void SectionRow(int number, string name, string duration, string action, bool done, Action choose)
         {
             const float w = Width - 2 * Margin;

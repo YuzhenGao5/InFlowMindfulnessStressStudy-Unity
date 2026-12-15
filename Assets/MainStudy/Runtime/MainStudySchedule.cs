@@ -41,6 +41,8 @@ namespace InFlow.MainStudy
 
         internal int Cell => (Sequence - 1) * FormRotationCount + FormRotation;
 
+        internal static int ConditionIndex(int sequence, int round) => (int)Orders[sequence - 1, round - 1];
+
         internal MainStudyAssignment(string code, int block, int sequence, int formRotation,
             bool simulation, string assignedUtc)
         {
@@ -98,6 +100,21 @@ namespace InFlow.MainStudy
         }
     }
 
+    // The quota denominator is the number of four-round records, never the number of IDs issued.
+    internal sealed class MainStudyBalance
+    {
+        internal const int Repetitions = 2;
+        internal const int PerSequence = MainStudyAssignment.FormRotationCount * Repetitions;
+        internal const int Target = MainStudyAssignment.SequenceCount * PerSequence;
+        internal readonly int[] Completed = new int[MainStudyAssignment.SequenceCount];
+        internal readonly int[] Available = new int[MainStudyAssignment.SequenceCount];
+        internal MainStudyAssignment Existing;
+        internal bool PlanLoaded;
+        internal int PlannedCell = -1;
+        internal int PlannedSequence => PlannedCell < 0 ? 0 : 1 + PlannedCell / MainStudyAssignment.FormRotationCount;
+        internal string Warning;
+    }
+
     internal sealed class MainStudySchedule
     {
         internal const int VisitCount = 4;
@@ -112,6 +129,7 @@ namespace InFlow.MainStudy
         internal string Protocol { get; }
         internal string Mode => Simulation ? "simulation" : "hardware";
         internal string AssignmentsPath => Path.Combine(directory, "assignments.csv");
+        internal string PlanPath => Path.Combine(directory, "latin-square-plan.csv");
         internal string ResultsDirectory => Path.Combine(directory, "visits");
 
         private MainStudySchedule(string root, bool simulation, string protocol)
@@ -129,23 +147,129 @@ namespace InFlow.MainStudy
             return new MainStudySchedule(root, simulation, protocol);
         }
 
-        internal MainStudyAssignment GetOrEnroll(string participantCode)
+        private const string PlanHeader = "participant_code,sequence,form_rotation";
+
+        // Only de-identified assignments are imported. Never create synthetic visits or alter a prior assignment.
+        private MainStudyBalance Balance(List<MainStudyAssignment> rows, string code, int[] used)
+        {
+            var result = new MainStudyBalance();
+            var assigned = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var row in rows)
+            {
+                assigned.Add(row.Code, row.Cell);
+                if (row.Code == code) result.Existing = row;
+                if (Simulation) used[row.Cell]++;
+            }
+            if (!Simulation)
+            {
+                foreach (var folder in Directory.EnumerateDirectories(ResultsDirectory, "P-*"))
+                {
+                    if (File.Exists(Path.Combine(folder, "QA_ONLY.txt"))) continue;
+                    var id = Path.GetFileName(folder).Substring(2);
+                    var actual = MainStudyLog.RecordedOrder(folder, id, false, out bool complete);
+                    if (actual == null) continue;
+                    if (assigned.TryGetValue(id, out int registered) && actual.Cell != registered)
+                        throw new InvalidDataException($"编号 {id} 的顺序与实际日志不符，请先核对。");
+                    assigned[id] = actual.Cell;
+                    if (id == code && result.Existing == null) result.Existing = actual;
+                    if (!complete) continue;
+                    used[actual.Cell]++;
+                    result.Completed[actual.Sequence - 1]++;
+                }
+            }
+            if (!Simulation && File.Exists(PlanPath))
+            {
+                result.PlanLoaded = true;
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                string[] lines = File.ReadAllLines(PlanPath);
+                if (lines.Length == 0 || lines[0] != PlanHeader)
+                    throw new InvalidDataException("计划表格式不对。请使用拉丁方检查器导出的 CSV。");
+                for (int i = 1; i < lines.Length; i++)
+                {
+                    if (string.IsNullOrWhiteSpace(lines[i])) continue;
+                    string[] parts = lines[i].Split(',');
+                    string id = parts[0];
+                    if (parts.Length != 3 || id.Length < 3 || id.Length > 8 ||
+                        Array.Exists(id.ToCharArray(), c => c < '0' || c > '9') || !seen.Add(id) ||
+                        !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int seq) ||
+                        seq < 1 || seq > MainStudyAssignment.SequenceCount ||
+                        !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int rot) ||
+                        rot < 0 || rot >= MainStudyAssignment.FormRotationCount)
+                        throw new InvalidDataException($"计划表第 {i + 1} 行格式有误或编号重复。");
+                    int slot = (seq - 1) * MainStudyAssignment.FormRotationCount + rot;
+                    if (assigned.TryGetValue(id, out int prior))
+                    {
+                        if (prior != slot) throw new InvalidDataException($"计划表与编号 {id} 的原分配冲突，请核对。");
+                        continue;
+                    }
+                    if (id == code) result.PlannedCell = slot;
+                }
+            }
+            for (int i = 0; i < result.Available.Length; i++)
+                result.Available[i] = Math.Max(0, MainStudyBalance.PerSequence - result.Completed[i]);
+            return result;
+        }
+
+        internal MainStudyBalance InspectBalance(string participantCode = "")
+        {
+            string code = string.IsNullOrWhiteSpace(participantCode) ? "" : NormalizeCode(participantCode);
+            using var guard = OpenLock(Path.Combine(directory, "assignments.lock"));
+            var rows = ReadAssignments();
+            try { return Balance(rows, code, new int[BlockSize]); }
+            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                // A bad external plan must never prevent an enrolled participant from resuming.
+                var existing = rows.Find(r => r.Code == code);
+                if (existing == null) throw;
+                return new MainStudyBalance { Existing = existing, Warning = "分配表或日志需核对。此编号仍按原顺序继续。" };
+            }
+        }
+
+        internal MainStudyAssignment GetOrEnroll(string participantCode, int sequence = 0)
         {
             string code = NormalizeCode(participantCode);
+            if (sequence < 0 || sequence > MainStudyAssignment.SequenceCount)
+                throw new ArgumentOutOfRangeException(nameof(sequence));
             using var assignmentLock = OpenLock(Path.Combine(directory, "assignments.lock"));
             List<MainStudyAssignment> rows = ReadAssignments();
             foreach (MainStudyAssignment row in rows)
                 if (row.Code == code) return row;
 
-            int block = rows.Count / BlockSize + 1;
-            var available = new List<int>(BlockSize);
-            for (int cellIndex = 0; cellIndex < BlockSize; cellIndex++) available.Add(cellIndex);
-            for (int i = rows.Count - rows.Count % BlockSize; i < rows.Count; i++)
-                available.Remove(rows[i].Cell);
-
-            // Each block crosses every Williams sequence with every task form rotation.
-            int cell = available[RandomIndex(available.Count)];
-            int sequence = cell / MainStudyAssignment.FormRotationCount + 1;
+            var used = new int[BlockSize];
+            var balance = Balance(rows, code, used);
+            if (balance.Existing != null) return balance.Existing;
+            string folder = Path.Combine(ResultsDirectory, "P-" + code);
+            if (!Simulation && (File.Exists(Path.Combine(folder, "session-progress.json")) ||
+                Directory.Exists(folder) && Directory.GetFiles(folder, "visit-*.csv").Length > 0))
+                throw new InvalidDataException("已有实验记录但缺少分配行。请先恢复原 assignments.csv。");
+            int cell = balance.PlannedCell;
+            if (cell >= 0)
+            {
+                if (sequence != 0 && sequence != balance.PlannedSequence)
+                    throw new InvalidOperationException($"该编号的计划为 S{balance.PlannedSequence}，不能改组。");
+                if (balance.Available[balance.PlannedSequence - 1] == 0)
+                    throw new InvalidOperationException("计划中的顺序已完成 8 人，请核对最新数据。");
+            }
+            else
+            {
+                // Uniform draw among the least-used eligible sequence × form cells.
+                // A forced sequence can fill both replicates before another sequence is started.
+                int least = int.MaxValue;
+                var choices = new List<int>(BlockSize);
+                for (int k = 0; k < BlockSize; k++)
+                {
+                    if (sequence != 0 && k / MainStudyAssignment.FormRotationCount + 1 != sequence) continue;
+                    if (!Simulation && balance.Available[k / MainStudyAssignment.FormRotationCount] == 0) continue;
+                    if (used[k] > least) continue;
+                    if (used[k] < least) { choices.Clear(); least = used[k]; }
+                    choices.Add(k);
+                }
+                if (choices.Count == 0)
+                    throw new InvalidOperationException("所选顺序已完成 8 人，请重新查看分配表。");
+                cell = choices[RandomIndex(choices.Count)];
+            }
+            int block = rows.FindAll(r => r.Cell == cell).Count + 1;
+            sequence = cell / MainStudyAssignment.FormRotationCount + 1;
             int formRotation = cell % MainStudyAssignment.FormRotationCount;
             string now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
             var result = new MainStudyAssignment(code, block, sequence, formRotation, Simulation, now);
@@ -196,14 +320,14 @@ namespace InFlow.MainStudy
                 throw new InvalidDataException("Study assignment ledger header is invalid.");
 
             var codes = new HashSet<string>();
-            var cells = new HashSet<int>();
+            // A block is a replicate of one complete 4 x 4 set. Assignment order can
+            // interleave replicates; original sequential 16-person blocks remain valid.
+            var copies = new int[BlockSize];
             for (int index = 1; index < lines.Length; index++)
             {
-                int block = (index - 1) / BlockSize + 1;
-                if ((index - 1) % BlockSize == 0) cells.Clear();
                 string[] columns = lines[index].Split(',');
                 if (columns.Length != 6 || columns[0] != NormalizeCode(columns[0]) || columns[1] != Mode ||
-                    columns[2] != block.ToString(CultureInfo.InvariantCulture) ||
+                    !int.TryParse(columns[2], NumberStyles.None, CultureInfo.InvariantCulture, out int block) ||
                     !int.TryParse(columns[3], NumberStyles.None, CultureInfo.InvariantCulture, out int sequence) ||
                     sequence < 1 || sequence > MainStudyAssignment.SequenceCount ||
                     !int.TryParse(columns[4], NumberStyles.None, CultureInfo.InvariantCulture, out int formRotation) ||
@@ -212,7 +336,7 @@ namespace InFlow.MainStudy
                     throw new InvalidDataException("Study assignment ledger row is invalid: " + (index + 1));
 
                 var row = new MainStudyAssignment(columns[0], block, sequence, formRotation, Simulation, columns[5]);
-                if (!codes.Add(row.Code) || !cells.Add(row.Cell))
+                if (!codes.Add(row.Code) || ++copies[row.Cell] != block)
                     throw new InvalidDataException("Study assignment ledger contains a duplicate code or block cell.");
                 rows.Add(row);
             }

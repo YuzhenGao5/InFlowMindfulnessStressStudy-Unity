@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>InFlow · 拉丁方分配检查器</title>
+<style>
+:root{color-scheme:light;--ink:#112f3b;--sub:#506573;--line:#d9e3e5;--teal:#006b61;--soft:#e7f4f0;--amber:#91500a}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7f8;color:var(--ink);font:15px/1.55 "Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1260px,94%);margin:auto}
+header{background:#112f3b;color:white}header>div,.flex{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div{height:58px;font-weight:600}header strong{font-size:21px;letter-spacing:.2px}header em{color:#82e7cf;font-style:normal;font-size:13px}header svg{width:35px;stroke:#80ebcf}header b{font-weight:400;color:#aec6cb}
+.grow{flex:1}.right{margin-left:auto}.between{justify-content:space-between}.title{margin:26px auto 16px;gap:15px}.title h1{font-size:29px}.title p{margin:2px 0}h1,h2,h3,p{margin:0}h1,h2,h3{letter-spacing:.1px;line-height:1.44}h2{font-size:19px}h3{font-size:16px}
+small,.muted,p{color:var(--sub);font-size:13px}strong,b{font-weight:650}label{display:block;color:#344e5c;font-size:14px;font-weight:600}
+button,.select,input,select{font:inherit;border:1px solid #b9cdd1;border-radius:7px;padding:9px 14px;background:#fff;color:var(--ink);cursor:pointer;line-height:1.4;font-weight:600;transition:background-color .12s,border-color .12s}
+button:hover,.select:hover{border-color:var(--teal);background:#f5fcfa;color:#004940}button:active{transform:translateY(1px)}button:focus-visible,.select:focus-within,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #66a7d9;outline-offset:2px}button:disabled{pointer-events:none;opacity:.5}.primary,.primary:disabled{color:#fff;background:var(--teal);border-color:var(--teal)}.primary:hover{color:white;background:#075249}.bare{background:none;color:#49616b;border:0;padding:6px;font-size:13px}.tiny{padding:5px 10px;font-size:13px}
+label.select{font-size:14px;display:inline-flex;gap:6px;align-items:center;position:relative}label.select input{position:absolute;width:1px;height:1px;opacity:0;padding:0}input[type=text],select{width:100%;padding:10px 12px;margin:5px 0 12px;appearance:auto;background:white;color:var(--ink);font-size:15px;font-weight:500}input[type=text]{cursor:text}
+.card{background:#fff;border:1px solid var(--line);border-radius:13px;overflow:hidden;margin-bottom:16px;box-shadow:0 2px 4px #19324104}.pad{padding:20px 22px}.count{display:grid;grid-template-columns:repeat(3,1fr);padding:17px 0;align-items:center}.count>div{padding:0 24px;border-right:1px solid var(--line)}.count>div:last-child{border:0}.count span{display:block;font-weight:500;color:var(--sub);font-size:14px}.count strong{font-size:33px;line-height:1.2;display:block;margin-top:3px}.count .good{color:var(--teal)}
+.grid{display:grid;gap:16px;grid-template-columns:minmax(0,1fr) 328px}.grid>*{min-width:0}.head{padding:18px 20px 13px}.head p{margin-top:5px}.scroll{overflow:auto}table{width:100%;text-align:center;border-collapse:collapse;white-space:nowrap;line-height:1.35}th{background:#f2f6f7;color:#46606c;font-size:13px;font-weight:550}th,td{border-bottom:1px solid #e5ecee;padding:14px 8px}td{font-weight:550}td:first-child,th:first-child{text-align:left;padding-left:20px}td:last-child,th:last-child{padding-right:18px}tbody tr:last-child td{border-bottom:0}#balance td{padding-top:17px;padding-bottom:17px}tbody tr:hover{background:#f9fcfb}
+.pill{display:inline-block;text-align:center;border-radius:8px;min-width:35px;font-size:16px;font-weight:700;padding:5px 8px;line-height:1.42}
+.A{background:#def5e8;color:#086841}.B{background:#dfedff;color:#1757a3}.C{background:#fde3e5;color:#ac3045}.D{background:#fff0d9;color:#995108}.legend{font-size:13px;gap:10px 20px;border-top:1px solid var(--line);padding:14px 20px 12px}.legend .pill{min-width:25px;font-size:13px;margin-right:6px;padding:3px 5px}.note{padding:0 20px 17px}.bar{height:5px;background:#e7eff0;display:flex;border-radius:5px;width:80px;margin:7px 0 0;overflow:hidden}.bar i:first-child{background:#078272}.bar i:nth-child(2){background:#68bda9}.bar i:nth-child(3){background:#a4bfdf}
+.num{font-size:18px;font-weight:650}.good,.num{color:var(--teal)}.warn{color:var(--amber)}.zero{color:#768a92}.warncell{background:#fff1da;color:var(--amber)}.hint{font-size:13px;background:#eff6f5;padding:9px 12px;border-radius:7px;margin:10px 0 16px;color:#205c56}
+.assign>.wide{display:block;width:100%;margin-top:5px}.assign .wide+.wide{margin-top:10px}.assign #result{margin-top:13px;min-height:25px;font-size:14px;line-height:1.5}
+#sources{padding:0 0 12px;display:flex;gap:8px;flex-wrap:wrap}.chip{background:#e7efef;border-radius:7px;display:flex;align-items:center;padding-left:10px;font-size:13px;color:#284750}.chip button{border:0;background:none;border-radius:100%;padding:5px 10px;color:inherit}.chip button:hover{background:#d7e4e5}#issues>div{background:#fff5e3;border-left:4px solid #bf700e;color:#774311;font-size:14px;padding:12px 16px;margin:0 0 12px;border-radius:7px;overflow-wrap:anywhere}.issueRow+ .issueRow{margin-top:6px}.issueRow button{margin-left:8px}
+#status{font-size:14px;padding:0 0 9px;color:#345961;overflow-wrap:anywhere}#status:empty,#sources:empty{display:none}
+#plans[hidden],#empty[hidden]{display:none}.inline{display:inline-flex;gap:4px;align-items:center}.inline .pill{font-size:14px;padding:3px 5px;min-width:26px;border-radius:6px}
+#plans{border:1px solid #bdddd4}#plans .head{background:#f3faf8}.links{gap:6px}.fine{font-size:13px;line-height:1.75}.last{margin-bottom:29px}#roster td{font-size:14px}#roster .soft{color:#6e7e84}.wrap{white-space:normal;max-width:275px;overflow-wrap:anywhere;font-weight:400;color:var(--sub);font-size:13px}
+details summary{padding:14px 20px;cursor:pointer;font-weight:600}details .head{padding-top:3px}.legend small{font-size:12px}.limit{max-height:390px;overflow:auto}.limit thead{position:sticky;top:0;z-index:1}.foot{margin-bottom:40px}.foot p+p{margin-top:6px}.foot code{display:block;word-break:break-all;user-select:all;font:13px/1.6 Consolas,monospace;margin-top:6px}.nowrap{white-space:nowrap}
+@media(max-width:1170px){.grid{grid-template-columns:minmax(0,1fr) 285px;gap:10px}main,header>div{width:97%}th,td{padding-left:5px;padding-right:5px}.pill{min-width:31px}.pad{padding:18px}.count>div{padding-left:17px}}
+@media(max-width:1015px){.grid{grid-template-columns:100%}.assign{display:grid;grid-template-columns:1fr 1fr;align-items:end;gap:4px 16px}.assign h2,.assign .hint,.assign #result{grid-column:1/-1}.assign>.wide,.assign .wide+.wide{margin:0}main,header>div{width:94%}}
+@media(max-width:690px){header b{display:none}.title h1{font-size:24px}.title{margin-top:18px}.count{grid-template-columns:repeat(3,1fr);row-gap:16px}.count>div{padding-left:13px}.count strong{font-size:26px}.count span{font-size:12px}.assign{display:block}.assign .wide+.wide{margin-top:10px}.head{padding:14px}.legend{gap:8px;padding:12px}.pill{font-size:14px}th,td{padding:10px 8px}.title .flex{gap:7px}}
+@media print{body{background:white}header,button,label,.assign,#sources,#status,.noPrint{display:none!important}main{width:100%}.grid{display:block}.card{box-shadow:none;break-inside:avoid}#subjectCard{break-inside:auto}.limit{max-height:none}.scroll{overflow:visible}th,td{padding:7px 5px}tr{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div><svg viewBox="0 0 36 26" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2 13H9L14 3L19 23L24 8L28 13H34"/></svg><strong>InFlow</strong><b>／　研究员工作台</b><em class="right">离线读取　·　按实机日志核算</em></div></header>
+<main>
+<div class="flex title between">
+  <div><h1>拉丁方分配检查器</h1><p>Williams 平衡拉丁方　·　4 种顺序，每组 8 人，每人完成 4 轮</p></div>
+  <div class="flex links">
+    <label class="select primary">＋ 添加数据文件夹<input id="folder" type="file" webkitdirectory multiple></label>
+    <label class="select">导入 CSV / JSON / ZIP<input id="files" type="file" accept=".csv,.json,.zip" multiple></label>
+    <button class="bare" id="clear">重置本页</button>
+  </div>
+</div>
+<div id="status" aria-live="polite">可依次添加多台电脑的 hardware 文件夹或压缩包。只有完成四轮日志的参与者才计入人数。</div>
+<div id="sources"></div><div id="issues"></div>
+<div class="card count">
+ <div><span>目标人数</span><strong>32</strong></div>
+ <div><span>完成四轮</span><strong class="good" id="completed">0</strong></div>
+ <div><span>剩余人数</span><strong class="good" id="free">32</strong></div>
+</div>
+<div class="grid">
+<section class="card">
+ <div class="flex head between"><div><h2>实验顺序与名额</h2><p>每组剩余人数 = 8 − 该组已完成四轮的人数。</p></div><button id="print" class="tiny">打印汇总</button></div>
+ <div class="scroll"><table><thead><tr><th>顺序组</th><th>第 1 轮</th><th>第 2 轮</th><th>第 3 轮</th><th>第 4 轮</th><th>目标</th><th>已完成</th><th>剩余</th></tr></thead><tbody id="balance"></tbody></table></div>
+ <div class="legend flex" id="legend"></div>
+ <p class="note">完成依据为四轮日志均含 T0、T1、T2 和 visit_complete。登记表、进度文件与导出的计划不扣减剩余人数。</p>
+</section>
+<section class="card pad assign">
+ <h2>分配实验顺序</h2>
+ <div class="hint">根据已完成数据，从剩余的顺序与题本组合中抽取。已有编号保持原分配。</div>
+ <label>参与者编号<input id="code" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="3–8 位数字，例如 001"></label>
+ <label>顺序组<select id="sequence"></select></label>
+ <button class="wide primary" id="draw">随机分配</button>
+ <button class="wide" id="fill">生成剩余编号的完整计划</button>
+ <div id="result" role="status" aria-live="polite"></div>
+</section>
+</div>
+<section id="plans" class="card" hidden>
+ <div class="head flex between"><div><h2>跨电脑分配计划 <span id="planN"></span></h2><p>仅供执行，人数统计保持不变。计划内按剩余配额防止重复分配。关闭页面前请下载并保存。</p></div><button id="export" class="primary">下载 Unity 计划 CSV</button></div>
+ <div class="scroll limit"><table><thead><tr><th>编号</th><th>顺序组</th><th>条件顺序</th><th>轮换值</th><th>心算题本顺序</th><th>操作</th></tr></thead><tbody id="planRows"></tbody></table></div>
+ <div class="pad fine"><strong>同步到实验电脑</strong><p>关闭 Unity。将唯一最新版 <b>latin-square-plan.csv</b> 放到各电脑的 <b>hardware</b> 目录，与 assignments.csv 同级。不要替换登记表。输入匹配编号后，Unity 按计划分配。仅手动选择顺序组时，题本轮换可能不同。</p></div>
+</section>
+<details class="card" id="forms"><summary>题本轮换核对　·　16 个组合，每格目标 2 人</summary>
+ <div class="head"><p>每格显示实际完成四轮的人数。轮换值为 0–3，橙色表示超额。</p></div>
+ <div class="scroll"><table><thead><tr><th>顺序组</th><th>轮换 0</th><th>轮换 1</th><th>轮换 2</th><th>轮换 3</th><th>合计</th></tr></thead><tbody id="rotations"></tbody></table></div>
+</details>
+<section class="card" id="subjectCard">
+ <div class="head flex between"><div><h2>参与者数据核对 <span id="personN"></span></h2><p>复制的日志按尝试编号去重。仅在本页核对，不修改原始文件。</p></div></div>
+ <p class="note" id="empty">尚未读取登记记录。建议添加整个 hardware 文件夹，同时核对 assignments.csv 与 visits 下的逐轮日志。</p>
+ <div class="scroll limit"><table id="list" hidden><thead><tr><th>编号</th><th>顺序组</th><th>轮换值</th><th>核实轮数</th><th>状态</th><th>来源</th><th>操作</th></tr></thead><tbody id="roster"></tbody></table></div>
+</section>
+<section class="card pad foot">
+ <h3>多台电脑共用一份计划</h3>
+ <p>指定一名研究员管理计划。先导入各机数据与最新计划，再分配编号。每个编号只能在一台电脑上登记。各电脑不会自动同步，项目更新也不会带走进度。</p>
+ <p>批量生成时按编号递增，跳过已有编号，顺序与题本从剩余名额中随机抽取。保留编号前导零，避免用表格软件重存计划。选择文件夹时，浏览器可能显示“上传”字样。页面只在本机读取所选文件，不联网。</p>
+ <p>读取实机心算五步版和同协议旧版日志。请先解压加密或超大型 ZIP。忽略模拟模式、显式测试目录和生理信号文件。使用数字编号的测试记录需人工核查。此工具仅检查分配与完成记录，不判定数据质量。</p>
+ <p>实际数据目录可在 Windows 文件资源管理器中打开</p>
+ <code>%USERPROFILE%\AppData\LocalLow\InFlowResearch\InFlow Mindfulness Stress Study\MindfulnessStressStudy\protocols\arith-stress-within-v2\hardware</code>
+</section>
+</main>
+<script>
+"use strict";
+
+
+const $=id=>document.getElementById(id);
+const orders=['ABDC','BCAD','CDBA','DACB'], letters='ABCD', names=['低压下行','低压上行','高压下行','高压上行'];
+const conditions=['LowForward','LowReverse','HighForward','HighReverse'];
+const idPattern=/^\d{3,8}$/, protocol='arith-stress-within-v2';
+let sources=[],nextSource=1,planned=[],separate=new Set(),excluded=new Set(),dirty=false,busy=false,model;
+function assert(ok,why){if(!ok)throw Error(why)}
+function uniq(array){return [...new Set(array)]}
+function pathCode(p){return (p.match(/(?:^|\/)P-(\d{3,8})\//i)||[])[1]}
+function validFile(path){
+ const name=path.split('/').pop();
+ return /^(?:assignments\.csv|session-progress\.json|visit-[1-4]-[a-f0-9]{32}\.csv|latin-square-plan(?:\s*\(\d+\))?\.csv|QA_ONLY\.txt)$/i.test(name)
+}
+function utf(buf){return new TextDecoder('utf-8',{fatal:true}).decode(buf).replace(/^\uFEFF/,'')}
+const LIMIT=12*1024*1024;
+// Read the ZIP directory first so raw sensor payloads are never inflated.
+const crcTable=Uint32Array.from({length:256},(_,c)=>{
+ for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;
+ return c>>>0
+});
+function crc(bytes){let c=0xffffffff;for(const b of bytes)c=(c>>>8)^crcTable[(c^b)&255];return (c^0xffffffff)>>>0}
+async function zipList(file,prefix){
+ const get=async(start,n)=>new DataView(await file.slice(start,start+n).arrayBuffer());
+ const tail=await get(Math.max(0,file.size-65557),65557);
+ let off=tail.byteLength-22;
+ for(;off>=0;off--)if(tail.getUint32(off,true)===0x06054b50&&off+22+tail.getUint16(off+20,true)===tail.byteLength)break;
+ assert(off>=0,'无法读取 ZIP，请先解压文件。');
+ const n=tail.getUint16(off+10,true),len=tail.getUint32(off+12,true),base=tail.getUint32(off+16,true);
+ assert(n<65535&&len<20*1024*1024&&base+len<=file.size,'请先解压超大型 ZIP。');
+ const d=await get(base,len),out=[];let p=0;
+ for(let j=0;j<n;j++){
+  assert(d.getUint32(p,true)===0x02014b50,'ZIP 目录损坏，请检查原文件。');
+  const flag=d.getUint16(p+8,true),m=d.getUint16(p+10,true),sum=d.getUint32(p+16,true),cl=d.getUint32(p+20,true),size=d.getUint32(p+24,true),nl=d.getUint16(p+28,true),start=d.getUint32(p+42,true);
+  const path=prefix+'/'+new TextDecoder().decode(new Uint8Array(d.buffer,p+46,nl)).replace(/\\/g,'/');
+  p+=46+nl+d.getUint16(p+30,true)+d.getUint16(p+32,true);
+  if(!validFile(path))continue;
+  out.push({path,async text(){
+   assert(!(flag&1)&&size<=LIMIT&&cl<=LIMIT+4096&&[0,8].includes(m),'请解压后再导入。');
+   const local=await get(start,30);
+   assert(local.getUint32(0,true)===0x04034b50,'ZIP 文件头损坏。');
+   const b=start+30+local.getUint16(26,true)+local.getUint16(28,true);
+   let stream=file.slice(b,b+cl).stream();
+   if(m===8)stream=stream.pipeThrough(new DecompressionStream('deflate-raw'));
+   const r=stream.getReader(),buf=new Uint8Array(size);let pos=0;
+   try{for(;;){const chunk=await r.read();if(chunk.done)break;buf.set(chunk.value,pos);pos+=chunk.value.byteLength}}
+   finally{await r.cancel()}
+   assert(pos===size&&crc(buf)===sum,'ZIP 文件校验失败。');return utf(buf);
+  }});
+ }
+ return out;
+}
+function parseLine(s){
+ const out=[];let t='',quoted=false;
+ for(let i=0;i<s.length;i++){
+   if(s[i]==='"'){if(quoted&&s[i+1]==='"'){t+='"';i++}else quoted=!quoted}
+   else if(!quoted&&s[i]===','){out.push(t);t=''}
+   else t+=s[i]
+ }
+ assert(!quoted,'CSV 字段缺少引号。');out.push(t);return out;
+}
+function table(text){
+ const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/),header=parseLine(lines.shift());
+ const cols=Object.fromEntries(header.map((s,i)=>[s.trim(),i]));
+ function row(line){
+  const vals=parseLine(line);assert(vals.length===header.length,'CSV 列数不一致。');
+  return key=>vals[cols[key]]
+ }
+ return {lines,cols,row}
+}
+function checkCell(code,seq,rot){
+ assert(idPattern.test(code)&&/^[1-4]$/.test(seq)&&/^[0-3]$/.test(rot),'编号须为 3–8 位数字，顺序须为 1–4，轮换值须为 0–3。');
+ return {code,seq:Number(seq),rot:Number(rot)}
+}
+function fromRound(pressure,direction,form,visit){
+ const c=conditions.indexOf(pressure+direction);
+ assert(c>=0&&/^form-[1-4]$/.test(form)&&visit>=1&&visit<=4,'轮次、条件或题本无效。');
+ const seq=orders.findIndex(o=>o[visit-1]===letters[c])+1;
+ const rot=(Number(form.slice(-1))-1-c+4)%4;
+ return {seq,rot}
+}
+function same(a,b){return a.seq===b.seq&&a.rot===b.rot}
+function parseVisit(text,path){
+ const {row,lines,cols}=table(text);
+ assert(['event','participant_code','mode','visit','attempt_id','stress_condition','direction','task_form','stage','details','record_end'].every(k=>k in cols),'非心算五步版访次日志。');
+ const [,v,a]=path.match(/visit-([1-4])-([a-f0-9]{32})\.csv$/i),n=Number(v),aid=a.toLowerCase();
+ let record=null,partial=false,complete=false;
+ const ratings=[];let validRows=0;
+ for(const line of lines){
+   if(!line)continue;
+   if(!line.endsWith(',ok')){partial=true;continue}
+   assert(!partial,'中途存在未完整写入的记录。');
+   const read=row(line);
+   if(!record){
+    if(read('mode')==='simulation')return null;
+    assert(read('mode')==='hardware','不是实机日志。');
+    if(/^(?:QA|TEST)/i.test(read('participant_code')))return null;
+    assert(read('event')==='visit_start','缺少 visit_start。');
+    const details=read('details');
+    const pro=(details.match(/(?:^|;)design=([^;]*)/)||[])[1];
+    if(pro&&pro!==protocol)return null;
+    const seq=fromRound(read('stress_condition'),read('direction'),read('task_form'),n);
+    record=checkCell(read('participant_code'),seq.seq,seq.rot);
+    assert(!pathCode(path)||pathCode(path)===record.code,'文件夹编号与日志不一致。');
+    const order=(details.match(/(?:^|;)condition_order=([^;]*)/)||[])[1];
+    if(order)assert(order===Array.from(orders[record.seq-1],c=>conditions[letters.indexOf(c)]).join('>'),'实验条件顺序与轮次不一致。');
+   }
+   validRows++;
+   assert(read('mode')==='hardware'&&Number(read('visit'))===n&&read('attempt_id').toLowerCase()===aid&&read('participant_code')===record.code,'日志身份或轮次冲突。');
+   assert(same(record,fromRound(read('stress_condition'),read('direction'),read('task_form'),n)),'日志内部的条件发生变化。');
+   if(read('event')==='rating')ratings.push(read('stage'));
+   if(read('event')==='visit_complete'){
+    assert(ratings.join(',')==='T0,T1,T2'&&!complete,'完成标记或 T0/T1/T2 问卷记录异常。');
+    complete=true;
+   }
+ }
+ assert(validRows&&record,'没有有效的已写入记录。');
+ record.attempts=[{n,aid,done:complete}];return record;
+}
+function parseSnapshot(text,path){
+ const data=JSON.parse(text);
+ if(data.mode==='simulation'||(data.protocol&&data.protocol!==protocol)||/^(?:QA|TEST)/i.test(data.participantCode))return null;
+ assert(data.mode==='hardware'&&Array.isArray(data.steps)&&data.steps.length===5,'进度文件格式无效。');
+ assert(!pathCode(path)||pathCode(path)===data.participantCode,'文件夹编号与进度不一致。');
+ let cell=null;const attempts=[];
+ for(let i=1;i<=4;i++){
+   const v=data.steps[i];assert(v.visit===i&&v.kind==='round','缺少轮次。');
+   const cur=fromRound(v.pressure,v.direction,v.form,i);
+   if(cell)assert(same(cur,cell),'进度文件的条件或轮换冲突。');
+   else cell=cur;
+   const aid=v.attemptId||(i===1&&data.steps[0].attemptId);
+   if(aid){assert(/^[0-9a-f]{32}$/i.test(aid),'无效尝试编号。');attempts.push({n:i,aid:aid.toLowerCase(),done:false})}
+ }
+ return {...checkCell(data.participantCode,cell.seq,cell.rot),attempts,snapshot:true};
+}
+function readLedger(text,isPlan){
+ const {lines,cols,row}=table(text),people=[];
+ assert(['participant_code','sequence','form_rotation'].every(k=>k in cols),'表头缺少 participant_code、sequence 或 form_rotation。');
+ assert(isPlan||('mode' in cols&&'assigned_utc' in cols),'请导入 Unity 保存的原始 assignments.csv。');
+ for(const line of lines){
+  if(!line.trim())continue;
+  const r=row(line);
+  if(!isPlan&&(r('mode')==='simulation'||/^(?:QA|TEST)/i.test(r('participant_code'))))continue;
+  if(!isPlan)assert(r('mode')==='hardware'&&Number.isFinite(Date.parse(r('assigned_utc'))),'登记模式或日期异常。');
+  people.push({...checkCell(r('participant_code'),r('sequence'),r('form_rotation')),stamp:isPlan?'':r('assigned_utc')});
+ }
+ return people;
+}
+async function importFiles(chosen){
+ if(busy||!chosen.length)return;
+ busy=true;$('status').textContent='正在核对登记、进度与访次日志…';lockControls();
+ const batch={id:nextSource++,name:chosen[0].webkitRelativePath?.split('/')[0]||(chosen.length===1?chosen[0].name:chosen.length+' 个文件'),records:[],plans:[],errors:[],count:0,skipped:0};
+ try{
+  let list=[];
+  for(const f of chosen){
+    const path=f.webkitRelativePath||f.name;
+    if(/\.zip$/i.test(path)&&!f.webkitRelativePath)list.push(...await zipList(f,path));
+    else if(validFile(path))list.push({path,async text(){assert(f.size<=LIMIT,'单份记录超过 12 MB，请核对。');return utf(await f.arrayBuffer())}});
+  }
+  const qa=list.filter(f=>/QA_ONLY\.txt$/i.test(f.path)).map(f=>f.path.slice(0,-'QA_ONLY.txt'.length));
+  const skipLedger=(path,code)=>qa.includes(path.slice(0,path.lastIndexOf('/')+1)+'visits/P-'+code+'/');
+  for(let i=0;i<list.length;i++){
+   const f=list[i],path=f.path,name=path.split('/').pop();
+   if(/(?:^|\/)(?:simulation|__MACOSX)(?:\/|$)/i.test(path)||qa.some(p=>path.startsWith(p))||/(?:^|\/)protocols\/(?!arith-stress-within-v2\/)/.test(path)){batch.skipped++;continue}
+   if(i%15===0){$('status').textContent='正在核对 '+(i+1)+' / '+list.length+' 个文件…';await new Promise(r=>setTimeout(r,0))}
+   try{
+    let found=[],plan=false;
+    const text=await f.text();
+    if(/^visit-/i.test(name))found=[parseVisit(text,path)];
+    else if(/^session-/i.test(name))found=[parseSnapshot(text,path)];
+    else {plan=/^latin-square-plan/i.test(name);found=readLedger(text,plan)}
+    const records=found.filter(x=>x&&(plan||name.toLowerCase()!=='assignments.csv'||!skipLedger(path,x.code)));
+    if(!records.length){batch.skipped++;continue}
+    batch.count++;
+    const groupName=path.match(/^(.*?)\/(?:visits\/)?P-\d{3,8}\//i)?.[1]||path.match(/^(.*?)\/assignments\.csv$/i)?.[1]||batch.name;
+    const label='#'+batch.id+' '+groupName;
+    for(const r of records)(plan?batch.plans:batch.records).push({...r,label,batch:batch.id});
+   }catch(e){batch.errors.push(path+'　'+e.message)}
+  }
+ }catch(e){batch.errors.push(e.message)}
+ if(batch.count||batch.errors.length){sources.push(batch)}
+ busy=false;
+ $('status').textContent='本次读取 '+batch.count+' 份有效文件'+(batch.skipped?'，略过 '+batch.skipped+' 份非正式或空白记录':'')+'。'+(!batch.count?'请选择 hardware 文件夹、原始日志、实机 ZIP 或计划 CSV。':'');
+ $('result').textContent='';render();
+}
+
+
+function cohort(){
+ const issues=[],byCode=new Map(),byPlan=new Map(),owners=new Map();
+ const combos=Array.from({length:4},()=>[0,0,0,0]),done=[0,0,0,0];
+ let notes=[],collisions=[],people=[],pending=[];
+ for(const source of sources){
+  for(const err of source.errors)issues.push('#'+source.id+' '+err);
+  for(const rec of source.records){
+   if(!byCode.has(rec.code))byCode.set(rec.code,[]);
+   byCode.get(rec.code).push(rec);
+   for(const {n,aid} of rec.attempts||[]){
+    if(owners.has(aid)&&owners.get(aid)!==rec.code+'-'+n)issues.push('同一日志编号对应多名参与者或轮次。请检查源文件。');
+    owners.set(aid,rec.code+'-'+n);
+   }
+  }
+ }
+ // One participant may be copied to several drives. Shared attempt IDs and identical
+ // registration timestamps identify the same recording across imported copies.
+ for(const [code,raw] of byCode){
+  const groups=[];
+  for(const rec of raw.slice().sort((a,b)=>(b.attempts?.length||0)-(a.attempts?.length||0))){
+   const attempts=rec.attempts||[];
+   let matches=groups.filter(g=>same(g,rec)&&(!rec.stamp||!g.stamp||rec.stamp===g.stamp)&&attempts.every(x=>!g.a[x.n]||g.a[x.n].aid===x.aid));
+   let g=matches.find(g=>attempts.some(x=>g.a[x.n]?.aid===x.aid)||rec.stamp&&rec.stamp===g.stamp)||matches.find(g=>g.labels.has(rec.label))||(!attempts.length?matches[0]:null);
+   if(!g){
+     g={code,seq:rec.seq,rot:rec.rot,stamp:'',a:{},labels:new Set(),snapshot:false};groups.push(g);
+   }
+   g.labels.add(rec.label);g.stamp=g.stamp||rec.stamp||'';g.snapshot=g.snapshot||!!rec.snapshot;
+   for(const a of attempts)if(!g.a[a.n]||a.done)g.a[a.n]=a;
+  }
+  for(const g of groups){
+   g.count=Object.values(g.a).filter(x=>x.done).length;
+   g.key=[g.code,g.seq,g.rot,g.a[1]?.aid||g.stamp||''].join(':');
+   g.exclude=excluded.has(g.key);
+  }
+  const kept=groups.filter(g=>!g.exclude),full=kept.filter(g=>g.count===4);
+  const sign=full.map(x=>x.key).sort().join("|");
+  const conflict=full.length>1&&!separate.has(sign);
+  if(conflict)collisions.push({code,sign,groups:full});
+  else if(groups.length>1&&full.length<=1)notes.push('编号 '+code+' 存在多份记录，已列在下方。仅统计核实完成四轮的记录。');
+  for(const g of groups){
+    g.conflict=conflict&&g.count===4&&!g.exclude;
+    g.include=!g.exclude&&!g.conflict&&g.count===4;
+    if(g.include){done[g.seq-1]++;combos[g.seq-1][g.rot]++}
+    people.push(g);
+  }
+ }
+ for(const r of sources.flatMap(s=>s.plans).concat(planned)){
+   if(byCode.has(r.code)){
+     if(!byCode.get(r.code).some(x=>same(r,x)))notes.push('编号 '+r.code+' 的实验数据与计划不同，按真实日志核对。');
+     continue;
+   }
+   if(byPlan.has(r.code)&&!same(byPlan.get(r.code),r)){issues.push('编号 '+r.code+' 对应两种分配计划。请移除过时的计划文件。');continue}
+   byPlan.set(r.code,r);
+ }
+ pending=Array.from(byPlan.values());
+ const seats=combos.map(row=>row.map(n=>Math.max(0,2-n)));
+ const caps=done.map(n=>Math.max(0,8-n));
+ const planBy=[0,0,0,0];
+ for(const r of pending){seats[r.seq-1][r.rot]--;planBy[r.seq-1]++;caps[r.seq-1]--}
+ for(let j=0;j<4;j++){
+   if(done[j]>8||combos[j].some(n=>n>2))notes.push('顺序组 '+(j+1)+' 的实际完成数量或题本组合超出目标，请核查。');
+   if(seats[j].some(n=>n<0)||caps[j]<0&&planBy[j]>0)issues.push('顺序组 '+(j+1)+' 的计划超过剩余配额。请移除多余的计划行。');
+ }
+ const count=done.reduce((a,b)=>a+b,0);
+ return {done,count,combos,notes:uniq(notes),issues:uniq(issues),collisions,people,pending,seats,caps,planBy,byCode,byPlan,blocked:issues.length>0||collisions.length>0};
+}
+function element(tag,txt='',cls=''){const el=document.createElement(tag);el.className=cls;el.textContent=txt;return el}
+function button(text,callback,cls='tiny'){const b=element('button',text,cls);b.onclick=callback;return b}
+function pill(c){const e=element('span',c,'pill '+c);e.title=names[letters.indexOf(c)];e.setAttribute('aria-label',c+' '+e.title);return e}
+function route(seq){const d=element('span','','inline');for(const c of orders[seq-1])d.append(pill(c));return d}
+function cell(row,content,cls=''){const x=row.insertCell();x.className=cls;if(content instanceof Node)x.append(content);else x.textContent=content;return x}
+function lockControls(){
+ for(const id of ['folder','files','code','sequence','draw','fill','clear','export'])$(id).disabled=busy;
+}
+function tell(text,problem=false){$('result').textContent=text;$('result').className=problem?'warn':'good'}
+function sum(xs){return xs.reduce((x,y)=>x+y,0)}
+function showSummary(m){
+ $('completed').textContent=m.count;
+ const left=sum(m.done.map(n=>Math.max(0,8-n)));$('free').textContent=left;
+ $('balance').replaceChildren();$('rotations').replaceChildren();
+ const cur=$('sequence').value;
+ $('sequence').replaceChildren(new Option('自动随机　·　推荐',''));
+ m.done.forEach((count,i)=>{
+  const row=$('balance').insertRow(),key=cell(row,'Sequence '+(i+1));
+  let line=element('div','','bar'),bar=element('i');bar.style.width=Math.min(100,count/8*100)+'%';line.append(bar);key.append(line);
+  for(const c of orders[i])cell(row,pill(c));
+  cell(row,8);cell(row,count,count>8?'warncell':'');cell(row,Math.max(0,8-count),count>=8?'zero':'num');
+  const fr=$('rotations').insertRow();cell(fr,'Sequence '+(i+1));
+  for(const k of m.combos[i])cell(fr,k+' / 2',k>2?'warncell':k===2?'good':'');
+  cell(fr,count+' / 8');
+  const opt=new Option('Sequence '+(i+1)+'　·　'+orders[i].split('').join(' → '),String(i+1));opt.disabled=m.caps[i]<=0;$('sequence').append(opt);
+ });
+ $('sequence').value=cur&&m.caps[Number(cur)-1]>0?cur:'';
+ $('draw').textContent=$('sequence').value?'分配所选顺序':'随机分配';
+ $('issues').replaceChildren();
+ if(m.issues.length||m.collisions.length||m.notes.length){
+   const area=element('div');
+   function issue(text){const r=element('div',text,'issueRow');area.append(r);return r}
+   for(const c of m.collisions){
+     const r=issue('编号 '+c.code+' 出现 '+c.groups.length+' 份独立的完整记录，暂未计入。请核实下方来源。');
+     r.append(button('确认是不同参与者，分别计入',()=>{separate.add(c.sign);render()}))
+   }
+   for(const text of m.issues.slice(0,4))issue(text);
+   if(m.issues.length>4)issue('另有 '+(m.issues.length-4)+' 项异常。');
+   for(const text of m.notes.slice(0,4))issue(text);
+   if(m.blocked)issue('当前统计仅含已核实记录。请先处理冲突或移除异常来源，再生成计划。');
+   $('issues').append(area)
+ }
+ $('sources').replaceChildren();
+ for(const source of sources){
+  const p=element('div','#'+source.id+' '+source.name+'　'+source.count+' 份','chip');
+  const clear=button('×',()=>{if(busy)return;sources=sources.filter(x=>x!==source);$('status').textContent='已移除所选来源，原始文件未改动。';tell('');render()});
+  clear.setAttribute('aria-label','移除 '+source.name);p.append(clear);$('sources').append(p)
+ }
+}
+function showPeople(m){
+ const sorted=m.people.slice().sort((a,b)=>a.code.localeCompare(b.code,'en',{numeric:true}));
+ $('personN').textContent=sorted.length?'· '+sorted.length+' 份':'';
+ $('empty').hidden=!!sorted.length;$('list').hidden=!sorted.length;
+ $('roster').replaceChildren();
+ for(const x of sorted){
+  const r=$('roster').insertRow();cell(r,x.code);cell(r,'S'+x.seq);cell(r,x.rot);cell(r,x.count+' / 4');
+  const status=x.exclude?'已移出':x.conflict?'编号冲突':x.include?'已计入':x.count||Object.keys(x.a).length?'缺少完整日志':x.snapshot?'仅有进度':'仅有登记';
+  cell(r,status,x.include?'good':x.conflict?'warncell':'soft');
+  const info=[...x.labels].join('、');
+  const origin=cell(r,info,'wrap');origin.title=info;
+  cell(r,button(x.exclude?'恢复':'移出统计',()=>{
+   if(x.exclude)excluded.delete(x.key);else excluded.add(x.key);
+   tell('');render()
+  },'bare'));
+ }
+}
+function showPlans(m){
+ $('plans').hidden=!m.pending.length;$('planRows').replaceChildren();$('planN').textContent='· '+m.pending.length+' 人';
+ for(const x of m.pending){
+   const r=$('planRows').insertRow();cell(r,x.code);cell(r,'Sequence '+x.seq);cell(r,route(x.seq));cell(r,x.rot);
+   cell(r,Array.from(orders[x.seq-1],c=>1+(letters.indexOf(c)+x.rot)%4).join(' → '));
+   cell(r,button('移除',()=>{
+     planned=planned.filter(p=>p.code!==x.code);
+     for(const s of sources)s.plans=s.plans.filter(p=>p.code!==x.code);
+     dirty=true;render();tell('已从本页计划移除 '+x.code+'，请同步更新各机的计划文件。')
+   },'bare'));
+ }
+}
+function render(){
+ model=cohort();lockControls();showSummary(model);showPeople(model);showPlans(model);
+ const n=sum(model.caps.map(x=>Math.max(0,x)));
+ $('fill').disabled=$('draw').disabled=busy||!n||model.blocked;
+ $('export').disabled=busy||model.blocked||!model.pending.length;
+ if(!n&&!model.blocked)tell(model.pending.length?'当前批次的计划已经排满，请下载计划。':'四组均已达到目标人数。')
+}
+function randomIndex(n){
+ const arr=new Uint32Array(1),limit=Math.floor(4294967296/n)*n;
+ do{crypto.getRandomValues(arr)}while(arr[0]>=limit);
+ return arr[0]%n;
+}
+function assignMany(many){
+ if(model.blocked||busy)return;
+ let id=$('code').value.trim();
+ if(!id&&many)id='001';
+ if(!idPattern.test(id)){tell('请输入 3–8 位数字，保留前导零。',true);$('code').focus();return}
+ const exists=code=>model.byCode.has(code)||model.byPlan.has(code);
+ if(!many&&exists(id)){
+   const x=model.byPlan.get(id)||model.byCode.get(id)[0];
+   tell('编号 '+id+' 已有分配，顺序组 '+x.seq+'，轮换 '+x.rot+'。请沿用原记录。',true);return
+ }
+ const required=many?0:Number($('sequence').value),size=many?sum(model.caps.map(n=>Math.max(n,0))):1;
+ if(!size)return;
+ const caps=model.caps.slice(),pool=model.seats.map(r=>r.slice()),draft=[];
+ let next=Number(id);
+ for(let i=0;i<size;i++){
+   const avail=[];
+   for(let j=0;j<4;j++){
+    if(required&&j+1!==required||caps[j]<=0)continue;
+    for(let k=0;k<4;k++)for(let a=0;a<pool[j][k];a++)avail.push({seq:j+1,rot:k});
+   }
+   if(!avail.length){tell('该组已没有可分配的组合。',true);return}
+   const x=avail[randomIndex(avail.length)];let code;
+   do{code=String(next++).padStart(id.length,'0')}while(exists(code));
+   if(!idPattern.test(code)){tell('编号超出 8 位，请改用较小的起始编号。',true);return}
+   pool[x.seq-1][x.rot]--;caps[x.seq-1]--;
+   draft.push({...x,code});
+ }
+ planned.push(...draft);dirty=true;$('code').value='';render();
+ const first=draft[0],last=draft[draft.length-1];
+ tell(many?'已生成 '+draft.length+' 人的计划，编号 '+first.code+' 至 '+last.code+'。请下载保存。':
+ first.code+' · Sequence '+first.seq+' · '+orders[first.seq-1].split('').join(' → ')+' · 轮换 '+first.rot);
+}
+function download(){
+ if(!model.pending.length||model.blocked)return;
+ const rows=['participant_code,sequence,form_rotation',...model.pending.map(x=>[x.code,x.seq,x.rot].join(','))];
+ const link=document.createElement('a');link.download='latin-square-plan.csv';
+ link.href=URL.createObjectURL(new Blob([rows.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'}));
+ document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+ dirty=false;tell('已请求下载。请确认文件保存后再关闭，并同步到各实验电脑。');
+}
+for(const ctl of ['folder','files'])$(ctl).onchange=e=>{const fs=Array.from(e.target.files);e.target.value='';importFiles(fs)};
+$('draw').onclick=()=>assignMany(false);$('fill').onclick=()=>assignMany(true);
+$('code').onkeydown=e=>{if(e.key==='Enter'&&!e.repeat)assignMany(false)};
+$('sequence').onchange=()=>{$('draw').textContent=$('sequence').value?'分配所选顺序':'随机分配'};
+$('export').onclick=download;$('print').onclick=()=>window.print();
+$('clear').onclick=()=>{
+ if((planned.length||sources.length)&&!confirm('确认清空本页数据和计划？原始文件不受影响。'))return;
+ sources=[];planned=[];excluded.clear();separate.clear();nextSource=1;dirty=false;
+ $('code').value='';$('sequence').value='';$('status').textContent='已清空本页，可重新添加数据。';tell('');render()
+};
+addEventListener('beforeunload',e=>{if(dirty&&model.pending.length){e.preventDefault();e.returnValue=''}});
+for(let i=0;i<4;i++){const s=element('span');s.append(pill(letters[i]),names[i]);$('legend').append(s)}
+render();
+</script>
+</body>
+</html>

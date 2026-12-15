@@ -246,6 +246,45 @@ namespace InFlow.MainStudy
             return false;
         }
 
+        // Reconstruct the assigned order from the conditions actually logged. A visit counts
+        // only after T0, T1, T2 and visit_complete were committed. No device files are read.
+        internal static MainStudyAssignment RecordedOrder(string folder, string code, bool simulation, out bool complete)
+        {
+            MainStudyAssignment result = null;
+            int completed = 0;
+            for (int round = 1; round <= MainStudySchedule.VisitCount; round++)
+            {
+                bool finished = false;
+                foreach (string path in Directory.EnumerateFiles(folder, $"visit-{round}-*.csv"))
+                {
+                    var a = ReadAttempt(path, round);
+                    if (a?.ParticipantCode == null || a.Mode != (simulation ? "simulation" : "hardware")) continue;
+                    if (a.ParticipantCode != code) throw new InvalidDataException($"编号 {code} 与日志不符，请核对文件夹。");
+                    if (result == null)
+                    {
+                        for (int seq = 1; seq <= MainStudyAssignment.SequenceCount && result == null; seq++)
+                            for (int rot = 0; rot < MainStudyAssignment.FormRotationCount; rot++)
+                            {
+                                var candidate = new MainStudyAssignment(code, a.Block, seq, rot, simulation, a.FirstUtc);
+                                var v = candidate.Visit(round);
+                                if (v.Group.ToString() != a.StressCondition || v.Direction.ToString() != a.Direction ||
+                                    v.TaskForm != a.TaskForm) continue;
+                                result = candidate;
+                                break;
+                            }
+                    }
+                    var expected = result?.Visit(round);
+                    if (expected == null || expected.Group.ToString() != a.StressCondition ||
+                        expected.Direction.ToString() != a.Direction || expected.TaskForm != a.TaskForm)
+                        throw new InvalidDataException($"编号 {code} 的实际顺序或题本冲突，请核对第 {round} 轮。");
+                    finished |= a.Completed;
+                }
+                if (finished) completed++;
+            }
+            complete = completed == MainStudySchedule.VisitCount;
+            return result;
+        }
+
         private static AttemptState FindResumableAttempt(string directory, MainStudyAssignment assignment,
             MainStudyVisit visit, string mode, string profile)
         {
@@ -330,6 +369,8 @@ namespace InFlow.MainStudy
                     if (fields[0] != "visit_start")
                         throw new InvalidDataException("Saved visit is missing its initial record: " + path);
                     state.ParticipantCode = fields[3];
+                    state.FirstUtc = fields[1];
+                    state.Block = int.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out int b) ? b : 1;
                     state.Mode = fields[4];
                     state.StressCondition = fields[8];
                     state.Direction = fields[10];
@@ -425,6 +466,8 @@ namespace InFlow.MainStudy
             internal readonly string Path;
             internal readonly string AttemptId;
             internal int CommittedBytes;
+            internal string FirstUtc;
+            internal int Block;
             internal string ParticipantCode, Mode, StressCondition, Direction, TaskForm, ProgressJson;
             internal string TmsVersion, ArithmeticVersion;
             internal DateTimeOffset LastUtc;

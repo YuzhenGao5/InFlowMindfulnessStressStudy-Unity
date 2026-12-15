@@ -14,7 +14,7 @@ namespace InFlow.MainStudy
     [DisallowMultipleComponent]
     public sealed partial class MindfulnessMainStudy : MonoBehaviour
     {
-        private enum Screen { Setup, Ready, Busy, Arithmetic, Survey, ReviewTask, ReviewMeditation }
+        private enum Screen { Setup, Allocation, Ready, Busy, Arithmetic, Survey, ReviewTask, ReviewMeditation }
         private enum Moment { T0, T1, T2 }
 
         private static readonly Color Dark = new Color32(13, 23, 29, 255);
@@ -214,6 +214,67 @@ namespace InFlow.MainStudy
         private MainStudyAssignment enrollment;
         private MainStudySession session;
         private bool expectHeadset;
+        private MainStudyBalance balance;
+        private int requestedSequence;
+
+        private void OpenAllocation()
+        {
+            status = null;
+            simulation = fastRehearsal = false;
+            balance = null;
+            requestedSequence = 0;
+            screen = Screen.Allocation;
+            try
+            {
+                participantSchedule = MainStudySchedule.Open(false);
+                balance = participantSchedule.InspectBalance(participantCode);
+                requestedSequence = balance.Existing?.Sequence ?? balance.PlannedSequence;
+            }
+            catch (Exception error) { status = error.Message; }
+            Draw();
+        }
+
+        private void DrawAllocation()
+        {
+            bool valid = participantCode.Length >= 3;
+            if (balance == null || balance.Warning != null)
+            {
+                panel.Text(status ?? balance?.Warning ?? "无法读取分配记录。", 195).fontSize = 20;
+                if (balance?.Existing != null)
+                    panel.Button("按原分配继续", () => SelectVisit(false));
+            }
+            else
+            {
+                int done = balance.Completed.Sum(), left = balance.Available.Sum();
+                int target = MainStudyBalance.Target;
+                bool resume = balance.Existing != null;
+                bool fixedPlan = balance.PlannedSequence > 0;
+                bool draw = valid && !resume && !fixedPlan && left > 0;
+                panel.Text($"目标 {target} 人　　已完成 {done} 人　　剩余 {left} 人", 39).fontSize = 22;
+                void Select(int choice) { requestedSequence = choice; Draw(); }
+                panel.BalanceTable(balance, requestedSequence, draw ? Select : null);
+                if (draw) panel.RandomSequence(requestedSequence == 0, () => Select(0));
+                bool planFull = fixedPlan && balance.Available[requestedSequence - 1] == 0;
+                string note = !valid ? "仅查看。返回并输入 3 至 8 位编号后即可分配。" :
+                    resume ? $"已有编号，按原顺序 S{requestedSequence} 恢复进度。" :
+                    planFull ? "计划中的顺序已满，请核对分配计划。" :
+                    fixedPlan ? $"已读取计划表，使用 S{requestedSequence} 和对应题本。" :
+                    left == 0 ? "四组均已达到目标。已有编号仍可查看。" :
+                    requestedSequence > 0 ? $"已选 S{requestedSequence}。确认后锁定顺序，不能重抽。" :
+                    balance.PlanLoaded ? "此编号不在导入计划中。确认将使用本机剩余名额。" :
+                    "确认时随机抽取，也可点选上方顺序。确认后锁定。";
+                panel.Text(note, 52).fontSize = 19;
+                if (resume || fixedPlan && !planFull || draw)
+                {
+                    string title = resume ? "进入已保存的实验" : requestedSequence > 0 ?
+                        $"确认 S{requestedSequence} 并进入实验" : "确认随机分配并进入实验";
+                    panel.Button(title, () => SelectVisit(false));
+                }
+            }
+            panel.Options(new[] { "返回编号页", "刷新统计" }, -1,
+                i => { if (i == 0) OpenReview(Screen.Setup); else OpenAllocation(); });
+            panel.Hint("按本机四轮均已完成的记录统计　·　登记不扣名额");
+        }
 
         private void SelectVisit(bool simulate, bool fast = false)
         {
@@ -224,7 +285,10 @@ namespace InFlow.MainStudy
                 if (simulate && participantCode.Length < 3)
                     participantCode = DateTime.UtcNow.Ticks.ToString()[^8..];
                 participantSchedule = MainStudySchedule.Open(simulate);
-                enrollment = participantSchedule.GetOrEnroll(participantCode);
+                enrollment = participantSchedule.GetOrEnroll(participantCode,
+                    !simulate && screen == Screen.Allocation ? requestedSequence : 0);
+                balance = null;
+                requestedSequence = 0;
                 status = null;
                 LoadSections();
             }
@@ -554,6 +618,7 @@ namespace InFlow.MainStudy
             {
                 Screen.ReviewTask => "审阅 · 限时心算",
                 Screen.ReviewMeditation => "审阅 · 专注冥想",
+                Screen.Allocation => "拉丁方分配  ·  " + (participantCode.Length < 3 ? "研究员" : participantCode),
                 Screen.Ready => $"实验进度  ·  {participantCode}" + (simulation ? "  ·  模拟" : ""),
                 _ when simulation && screen != Screen.Setup => "VR 正念体验 · 模拟",
                 _ => "VR 正念体验",
@@ -561,7 +626,7 @@ namespace InFlow.MainStudy
             switch (screen)
             {
                 case Screen.Setup:
-                    panel.Text("请输入匿名编号，查看静息基线和四轮实验。", 49);
+                    panel.Text("先输入编号，再由研究员分配实验顺序。", 49);
                     panel.Text("编号  " + (participantCode.Length == 0 ? "___" : participantCode), 45);
                     panel.Options(Digits, -1, digit => EditCode(digit.ToString()));
                     panel.Button("删除一位", () => EditCode(null));
@@ -571,13 +636,16 @@ namespace InFlow.MainStudy
                         deviceStatusText = panel.Text(displayedDeviceStatus, DeviceStatusHeight);
                         deviceStatusText.fontSize = 20;
                     }
-                    panel.Button("进入实机实验", () => SelectVisit(false), WindowsHardware && participantCode.Length >= 3);
+                    panel.Button(participantCode.Length < 3 ? "拉丁方检查 · 查看名额" : "实机实验 · 分配或继续", OpenAllocation, WindowsHardware);
                     panel.Button("模拟演练 · 5 分钟冥想", () => SelectVisit(true));
                     panel.Button("快速演练 · 9 秒冥想", () => SelectVisit(true, fast: true));
                     panel.Options(new[] { "仅体验心算", "仅冥想实验" }, -1,
                         index => OpenReview(index == 0 ? Screen.ReviewTask : Screen.ReviewMeditation));
                     if (status != null) panel.Text(status, 63);
                     break;
+                case Screen.Allocation:
+                    DrawAllocation();
+                    return;
                 case Screen.Ready:
                     DrawSections();
                     break;
